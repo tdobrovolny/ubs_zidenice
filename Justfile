@@ -12,25 +12,30 @@ default:
 
 # Check Just Syntax
 [group('Just')]
-check:
+[positional-arguments]
+check *files:
     #!/usr/bin/bash
-    find . -type f -name "*.just" | while read -r file; do
-    	echo "Checking syntax: $file"
-    	just --unstable --fmt --check -f $file
+    set -euo pipefail
+    if (( $# == 0 )); then
+        find . -type f -name "*.just" -exec just -- check {} +
+        set -- Justfile
+    fi
+    for file in "$@"; do
+        echo "Checking syntax: $file"
+        just --unstable --fmt --check -f "$file"
     done
-    echo "Checking syntax: Justfile"
-    just --unstable --fmt --check -f Justfile
 
 # Fix Just Syntax
 [group('Just')]
 fix:
     #!/usr/bin/bash
-    find . -type f -name "*.just" | while read -r file; do
-    	echo "Checking syntax: $file"
-    	just --unstable --fmt -f $file
+    set -euo pipefail
+    find . -type f -name "*.just" -print0 | while IFS= read -r -d '' file; do
+        echo "Formatting: $file"
+        just --unstable --fmt -f "$file"
     done
-    echo "Checking syntax: Justfile"
-    just --unstable --fmt -f Justfile || { exit 1; }
+    echo "Formatting: Justfile"
+    just --unstable --fmt -f Justfile
 
 # Clean Repo
 [group('Utility')]
@@ -268,7 +273,6 @@ spawn-vm rebuild="0" type="qcow2" ram="6G":
       --vsock=false --pass-ssh-key=false \
       -i ./output/**/*.{{ type }}
 
-
 # Runs shell check on all Bash scripts
 lint:
     #!/usr/bin/env bash
@@ -279,7 +283,7 @@ lint:
         exit 1
     fi
     # Run shellcheck on all Bash scripts
-    /usr/bin/find . -iname "*.sh" -type f -exec shellcheck "{}" ';'
+    /usr/bin/find . -iname "*.sh" -type f -exec shellcheck "{}" +
 
 # Runs shfmt on all Bash scripts
 format:

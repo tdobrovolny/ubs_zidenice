@@ -1,0 +1,42 @@
+---
+name: Lint
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+        with:
+          persist-credentials: false
+
+      - name: Install prek, just, and ShellCheck
+        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+        with:
+          tool: prek@0.6.0,just@1.59.0,shellcheck@0.12.0
+
+      - name: Install actionlint
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        env:
+          ACTIONLINT_ARCHIVE: actionlint_1.7.12_linux_amd64.tar.gz
+          ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8 # pragma: allowlist secret
+        run: |
+          curl --fail --silent --show-error --location --retry 3 \
+            --output "$ACTIONLINT_ARCHIVE" \
+            "https://github.com/rhysd/actionlint/releases/download/v1.7.12/$ACTIONLINT_ARCHIVE"
+          printf '%s  %s\n' "$ACTIONLINT_SHA256" "$ACTIONLINT_ARCHIVE" | sha256sum --check
+          tar -xzf "$ACTIONLINT_ARCHIVE" actionlint
+          printf '%s\n' "$PWD" >> "$GITHUB_PATH"
+
+      - name: Run read-only checks
+        run: prek run --stage pre-commit --all-files

@@ -1,0 +1,69 @@
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c # pragma: allowlist secret (v6.0.0)
+    hooks:
+      - id: check-yaml
+      - id: check-json
+      - id: check-toml
+      - id: check-merge-conflict
+        args: [--assume-in-merge]
+      - id: check-added-large-files
+        args: [--enforce-all]
+      - id: detect-private-key
+
+  - repo: https://github.com/python-jsonschema/check-jsonschema
+    rev: 5cd68003238a7d47422b94d96a5fa492667cc92c # pragma: allowlist secret (0.40.0)
+    hooks:
+      - id: check-renovate
+        additional_dependencies: [json5==0.17.3]
+
+  - repo: https://github.com/rvben/rumdl-pre-commit
+    rev: 10e90d8bc9f1e08f45b243a79d7340e6d8df4020 # pragma: allowlist secret (v0.3.11)
+    hooks:
+      - id: rumdl
+
+  - repo: https://github.com/Yelp/detect-secrets
+    rev: 01886c8a910c64595c47f186ca1ffc0b77fa5458 # pragma: allowlist secret (v1.5.0)
+    hooks:
+      - id: detect-secrets
+        args: [--no-verify]
+
+  - repo: local
+    hooks:
+      - id: check-whitespace
+        name: Check line endings and trailing whitespace
+        entry: python3 .github/scripts/check-whitespace.py --
+        language: system
+        types: [text]
+        stages: [pre-commit]
+
+      - id: fix-whitespace
+        name: Fix line endings and trailing whitespace
+        entry: python3 .github/scripts/check-whitespace.py --fix --
+        language: system
+        types: [text]
+        stages: [manual]
+
+      - id: forbid-credential-files
+        name: Reject local credential files
+        entry: Remove local credential files from the Git index.
+        language: fail
+        files: '(^|/)(cosign\.key|\.aws/credentials|\.env|\.env\.local)$'
+
+      - id: actionlint
+        name: Check GitHub Actions workflows
+        entry: actionlint
+        language: system
+        files: ^\.github/workflows/[^/]+\.ya?ml$
+
+      - id: shellcheck
+        name: Check shell scripts
+        entry: shellcheck --
+        language: system
+        files: '(?i)\.sh$'
+
+      - id: just-check
+        name: Check Justfile formatting
+        entry: just -- check
+        language: system
+        files: (^Justfile$|\.just$)
