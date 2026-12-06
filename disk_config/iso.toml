@@ -1,0 +1,3 @@
+# Anaconda uses the bootc image passed to Bootc Image Builder.
+[customizations.installer]
+unattended = false
