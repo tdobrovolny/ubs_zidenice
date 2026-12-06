@@ -44,7 +44,7 @@ cosign verify --key cosign.pub ghcr.io/tdobrovolny/ubs_zidenice:latest
 
 ## AWS Graviton
 
-Start a Graviton EC2 instance, such as a `t4g.small`, using the official
+Start a Graviton EC2 instance, such as a `t4g.micro`, using the official
 Fedora CoreOS Stable ARM64 AMI for your region. For example, look up the AMI for
 Frankfurt (`eu-central-1`) in Fedora's stream metadata.
 
@@ -57,9 +57,18 @@ curl -fsSL https://builds.coreos.fedoraproject.org/streams/stable.json |
 Follow the [Fedora CoreOS AWS guide](https://docs.fedoraproject.org/en-US/fedora-coreos/provisioning-aws/)
 to launch the instance and connect as `core`. Supply Ignition as EC2 user data
 if you need host configuration at first boot. The instance needs access to GHCR.
-Confirm `uname -m` reports `aarch64`, then follow
-[the bootc switch steps above](#switch-an-existing-bootc-system). After
-rebooting, check that `sudo bootc status` shows Zidenice as the booted image.
+Confirm `uname -m` reports `aarch64`. On the stock Fedora CoreOS AMI,
+verify the image signature with the repo's `cosign.pub`, then stage the
+image with `rpm-ostree rebase`.
+
+```sh
+image=ghcr.io/tdobrovolny/ubs_zidenice:latest
+cosign verify --key cosign.pub "$image"
+sudo rpm-ostree rebase "ostree-unverified-registry:$image"
+```
+
+Reboot after the rebase succeeds, then check that `sudo bootc status` shows
+Zidenice as the booted image.
 
 To test the ARM64 build before merging, run the workflow on the
 `test/graviton` branch.
@@ -69,8 +78,8 @@ gh workflow run build.yml --ref test/graviton
 ```
 
 The workflow summary lists the digest and the run-specific
-`graviton-test-<run-id>-<attempt>` tag. Use that tag in the Cosign verification
-and `bootc switch` commands above to test a specific build.
+`graviton-test-<run-id>-<attempt>` tag. Set `image` to that tagged image
+before running the verification and rebase commands to test a specific build.
 `ghcr.io/tdobrovolny/ubs_zidenice:graviton-test` follows the most recent
 successful test build.
 
