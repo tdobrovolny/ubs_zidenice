@@ -121,7 +121,7 @@ jobs:
           if [[ "$GITHUB_EVENT_NAME" != pull_request && "$GITHUB_REF" == "refs/heads/$DEFAULT_BRANCH" ]]; then
             echo "tags=$DEFAULT_TAG.$BUILD_DATE $BUILD_DATE $DEFAULT_TAG" >> "$GITHUB_OUTPUT"
           elif [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/test/graviton ]]; then
-            echo "tags=graviton-test" >> "$GITHUB_OUTPUT"
+            echo "tags=graviton-test-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT} graviton-test" >> "$GITHUB_OUTPUT"
           fi
 
   build_push:
@@ -261,3 +261,8 @@ jobs:
           for tag in "${tags[@]}"; do
             skopeo copy --all --preserve-digests --retry-times 3 "docker://$index" "docker://$image:$tag"
           done
+
+          {
+            printf '### Published image\n\n'
+            printf -- '- `%s`\n' "$index" "${tags[@]/#/$image:}"
+          } >> "$GITHUB_STEP_SUMMARY"

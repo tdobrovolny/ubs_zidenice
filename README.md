@@ -68,8 +68,11 @@ To test the ARM64 build before merging, run the workflow on the
 gh workflow run build.yml --ref test/graviton
 ```
 
-Once it succeeds, use `ghcr.io/tdobrovolny/ubs_zidenice:graviton-test` in the
-Cosign verification and `bootc switch` commands above.
+The workflow summary lists the digest and the run-specific
+`graviton-test-<run-id>-<attempt>` tag. Use that tag in the Cosign verification
+and `bootc switch` commands above to test a specific build.
+`ghcr.io/tdobrovolny/ubs_zidenice:graviton-test` follows the most recent
+successful test build.
 
 For repeatable launches from your own private AMI, AWS can create an image
 from an EC2 instance after you verify that Zidenice boots. Use a dedicated
