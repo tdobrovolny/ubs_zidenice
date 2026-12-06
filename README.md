@@ -109,6 +109,49 @@ podman build \
   --tag localhost/ubs_zidenice:latest .
 ```
 
+## Lint and pre-commit checks
+
+Install [prek](https://prek.j178.dev/), [actionlint](https://github.com/rhysd/actionlint),
+[ShellCheck](https://www.shellcheck.net/), [just](https://just.systems/), and
+Python 3 on your PATH. From the repository root, run:
+
+```sh
+prek install
+prek run --all-files
+```
+
+The Git hook runs read-only checks based on staged files. The
+[Lint workflow](.github/workflows/lint.yml) runs the same checks over all
+tracked files on pull requests and pushes to `main`. The first run downloads
+the managed hooks. The Renovate check also fetches its JSON schema.
+
+The checks cover YAML, JSON, TOML, Markdown, the Renovate JSON5 config, GitHub
+Actions workflows, shell scripts, and Justfiles. They also flag merge conflict
+markers, large files, private keys, and likely credentials. Local credential
+files such as `cosign.key` are rejected by filename.
+
+To normalize line endings to LF, remove trailing whitespace, and fix final
+newlines, run the manual hook:
+
+```sh
+prek run --stage manual --all-files fix-whitespace
+```
+
+The fixer preserves Markdown hard line breaks. Review and stage the fixes
+before committing. Run `just fix` if the Justfile formatting check fails.
+
+To update hook repositories while keeping their revisions pinned to commit
+SHAs, run:
+
+```sh
+prek update --freeze
+prek run --all-files
+```
+
+Review the changed revisions before committing. If an updated public commit
+SHA is flagged by Detect Secrets, verify it against the upstream release and
+restore the inline `# pragma: allowlist secret` comment on that revision.
+
 ## Disk images
 
 The local disk recipes use Bootc Image Builder with privileged Podman via

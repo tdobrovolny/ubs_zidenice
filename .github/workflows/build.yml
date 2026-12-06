@@ -74,9 +74,11 @@ jobs:
               {digest: ., image: ($name + "@" + .)}))
           ' -n --argjson index "$manifest")
           timestamp=$(date -u +'%Y-%m-%dT%H:%M:%SZ')
-          echo "images=$images" >> "$GITHUB_OUTPUT"
-          echo "timestamp=$timestamp" >> "$GITHUB_OUTPUT"
-          echo "date=$(date -u -d "$timestamp" +%Y%m%d)" >> "$GITHUB_OUTPUT"
+          {
+            echo "images=$images"
+            echo "timestamp=$timestamp"
+            echo "date=$(date -u -d "$timestamp" +%Y%m%d)"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Compare published base digests
         id: published
@@ -153,8 +155,11 @@ jobs:
     steps:
       - name: Prepare environment
         run: |
-          echo "IMAGE_REGISTRY=${IMAGE_REGISTRY,,}" >> "$GITHUB_ENV"
-          echo "IMAGE_NAME=${IMAGE_NAME,,}" >> "$GITHUB_ENV"
+          # Lowercase the image uri
+          {
+            echo "IMAGE_REGISTRY=${IMAGE_REGISTRY,,}"
+            echo "IMAGE_NAME=${IMAGE_NAME,,}"
+          } >> "$GITHUB_ENV"
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v6
@@ -273,5 +278,5 @@ jobs:
 
           {
             printf '### Published image\n\n'
-            printf -- '- `%s`\n' "$index" "${tags[@]/#/$image:}"
+            printf -- "- \`%s\`\n" "$index" "${tags[@]/#/$image:}"
           } >> "$GITHUB_STEP_SUMMARY"
