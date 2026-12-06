@@ -10,7 +10,7 @@ FROM ${BASE_IMAGE}
 ## Other possible values for BASE_IMAGE include:
 # ghcr.io/ublue-os/bazzite:latest
 # ghcr.io/ublue-os/bluefin-nvidia:stable
-# 
+#
 # ... and so on, here are more base images
 # Universal Blue Images: https://github.com/orgs/ublue-os/packages
 # Fedora base image: quay.io/fedora/fedora-bootc:41
