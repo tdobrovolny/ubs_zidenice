@@ -61,6 +61,16 @@ Confirm `uname -m` reports `aarch64`, then follow
 [the bootc switch steps above](#switch-an-existing-bootc-system). After
 rebooting, check that `sudo bootc status` shows Zidenice as the booted image.
 
+To test the ARM64 build before merging, run the workflow on the
+`test/graviton` branch.
+
+```sh
+gh workflow run build.yml --ref test/graviton
+```
+
+Once it succeeds, use `ghcr.io/tdobrovolny/ubs_zidenice:graviton-test` in the
+Cosign verification and `bootc switch` commands above.
+
 For repeatable launches from your own private AMI, AWS can create an image
 from an EC2 instance after you verify that Zidenice boots. Use a dedicated
 builder instance with only the files and configuration you intend to clone.
@@ -123,8 +133,8 @@ each architecture and builds each image on a native runner. On the first
 attempt of a scheduled run, it skips the build when the base digests for both
 architectures match the ones recorded in `:latest`.
 
-Publishing runs on the default branch outside pull requests. After both
-builds succeed, the workflow signs the multi-architecture index with Cosign
+Production publishing runs on the default branch outside pull requests. After
+both builds succeed, the workflow signs the multi-architecture index with Cosign
 using the `SIGNING_SECRET` repository secret and publishes it as `latest`,
 `latest.YYYYMMDD`, and `YYYYMMDD`.
 
