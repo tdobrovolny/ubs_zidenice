@@ -22,12 +22,82 @@ env:
   DEFAULT_TAG: "latest"
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref || github.run_id }}-${{ inputs.brand_name}}-${{ inputs.stream_name }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name != 'schedule' }}
 
 jobs:
+  check_upstream:
+    name: Check upstream image digest
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      base_image: ${{ steps.upstream.outputs.image }}
+      base_digest: ${{ steps.upstream.outputs.digest }}
+      build_required: ${{ steps.upstream.outputs.digest != steps.published.outputs.digest }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+        with:
+          persist-credentials: false
+
+      - name: Resolve Linux amd64 base image
+        id: upstream
+        shell: bash
+        run: |
+          upstream=$(sed -n 's/^ARG BASE_IMAGE=//p' Containerfile)
+          name=${upstream%@*}
+          # Strip the tag from the final component, preserving any registry port.
+          if [[ ${name##*/} == *:* ]]; then
+            name=${name%:*}
+          fi
+          if [[ $upstream == *@* ]]; then
+            upstream="$name@${upstream##*@}"
+          fi
+
+          manifest=$(mktemp)
+          trap 'rm -f "$manifest"' EXIT
+          skopeo inspect --retry-times 3 --raw "docker://$upstream" > "$manifest"
+          if jq -e 'has("manifests")' "$manifest" > /dev/null; then
+            digest=$(jq -er 'first(.manifests[] |
+              select(.platform.os == "linux" and .platform.architecture == "amd64")).digest' "$manifest")
+          else
+            digest=$(skopeo manifest-digest "$manifest")
+          fi
+          echo "image=$name@$digest" >> "$GITHUB_OUTPUT"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+      - name: Read published base digest
+        id: published
+        if: github.event_name == 'schedule' && github.run_attempt == 1
+        shell: bash
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+          UPSTREAM_DIGEST: ${{ steps.upstream.outputs.digest }}
+        run: |
+          printf '%s' "$GHCR_TOKEN" | skopeo login --username "$GITHUB_ACTOR" --password-stdin ghcr.io
+          image="docker://${IMAGE_REGISTRY,,}/${IMAGE_NAME,,}:$DEFAULT_TAG"
+          errors=$(mktemp)
+          trap 'rm -f "$errors"' EXIT
+          if config=$(skopeo inspect --retry-times 3 --config "$image" 2>"$errors"); then
+            digest=$(jq -r '.config.Labels["org.opencontainers.image.base.digest"] // ""' <<< "$config")
+            echo "digest=$digest" >> "$GITHUB_OUTPUT"
+            if [[ "$digest" == "$UPSTREAM_DIGEST" ]]; then
+              echo "Upstream digest is unchanged. Skipping the container build."
+            fi
+          elif grep -Eqi 'manifest unknown|name unknown' "$errors"; then
+            echo "No published image found. Building the container image."
+          else
+            cat "$errors" >&2
+            exit 1
+          fi
+
   build_push:
     name: Build and push image
+    needs: check_upstream
+    if: needs.check_upstream.outputs.build_required == 'true'
     runs-on: ubuntu-24.04
 
     permissions:
@@ -76,6 +146,7 @@ jobs:
           labels: |
             io.artifacthub.package.readme-url=https://raw.githubusercontent.com/${{ github.repository_owner }}/${{ env.IMAGE_NAME }}/${{ github.sha }}/README.md
             org.opencontainers.image.created=${{ steps.date.outputs.date }}
+            org.opencontainers.image.base.digest=${{ needs.check_upstream.outputs.base_digest }}
             org.opencontainers.image.description=${{ env.IMAGE_DESC }}
             org.opencontainers.image.documentation=https://raw.githubusercontent.com/${{ github.repository_owner }}/${{ env.IMAGE_NAME }}/${{ github.sha }}/README.md
             org.opencontainers.image.source=https://github.com/${{ github.repository_owner }}/${{ env.IMAGE_NAME }}/blob/${{ github.sha }}/Containerfile
@@ -103,7 +174,9 @@ jobs:
           image: ${{ env.IMAGE_NAME }}
           tags: ${{ steps.metadata.outputs.tags }}
           labels: ${{ steps.metadata.outputs.labels }}
-          build-args: BUILD_TIMESTAMP=${{ steps.date.outputs.date }}
+          build-args: |
+            BASE_IMAGE=${{ needs.check_upstream.outputs.base_image }}
+            BUILD_TIMESTAMP=${{ steps.date.outputs.date }}
           oci: false
 
       # Rechunk is a script that we use on Universal Blue to make sure there isnt a single huge layer when your image gets published.
