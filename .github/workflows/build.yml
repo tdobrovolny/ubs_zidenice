@@ -12,6 +12,11 @@ on:
     paths-ignore:
       - '**/README.md'
   workflow_dispatch:
+    inputs:
+      publish_graviton_test:
+        description: Publish Graviton test tags instead of release tags
+        type: boolean
+        default: false
 
 env:
   IMAGE_DESC: "My Customized Universal Blue Image"
@@ -109,6 +114,7 @@ jobs:
               exit 0
             fi
           done
+          echo "Both upstream base digests are unchanged. Skipping the build."
           echo "unchanged=true" >> "$GITHUB_OUTPUT"
 
       - name: Select publication tags
@@ -117,11 +123,14 @@ jobs:
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           BUILD_DATE: ${{ steps.upstream.outputs.date }}
+          PUBLISH_GRAVITON_TEST: ${{ inputs.publish_graviton_test }}
         run: |
-          if [[ "$GITHUB_EVENT_NAME" != pull_request && "$GITHUB_REF" == "refs/heads/$DEFAULT_BRANCH" ]]; then
-            echo "tags=$DEFAULT_TAG.$BUILD_DATE $BUILD_DATE $DEFAULT_TAG" >> "$GITHUB_OUTPUT"
-          elif [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/test/graviton ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch &&
+                ( "$GITHUB_REF" == refs/heads/test/graviton ||
+                  ( "$GITHUB_REF" == "refs/heads/$DEFAULT_BRANCH" && "$PUBLISH_GRAVITON_TEST" == true ) ) ]]; then
             echo "tags=graviton-test-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT} graviton-test" >> "$GITHUB_OUTPUT"
+          elif [[ "$GITHUB_EVENT_NAME" != pull_request && "$GITHUB_REF" == "refs/heads/$DEFAULT_BRANCH" ]]; then
+            echo "tags=$DEFAULT_TAG.$BUILD_DATE $BUILD_DATE $DEFAULT_TAG" >> "$GITHUB_OUTPUT"
           fi
 
   build_push:

@@ -70,13 +70,15 @@ sudo rpm-ostree rebase "ostree-unverified-registry:$image"
 Reboot after the rebase succeeds, then check that `sudo bootc status` shows
 Zidenice as the booted image.
 
-To test the ARM64 build before merging, run the workflow on the
-`test/graviton` branch.
+To publish a build for Graviton smoke testing, dispatch the build workflow
+with the test-tag option.
 
 ```sh
-gh workflow run build.yml --ref test/graviton
+gh workflow run build.yml --ref main -f publish_graviton_test=true
 ```
 
+To test changes on the `test/graviton` branch before merging, use
+`--ref test/graviton` in the same command.
 The workflow summary lists the digest and the run-specific
 `graviton-test-<run-id>-<attempt>` tag. Set `image` to that tagged image
 before running the verification and rebase commands to test a specific build.
