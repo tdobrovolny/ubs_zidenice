@@ -34,7 +34,11 @@ RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=cache,dst=/var/log \
     --mount=type=tmpfs,dst=/tmp \
     /ctx/build.sh
-    
+
+# Keep timestamp changes out of the package installation layer.
+ARG BUILD_TIMESTAMP
+RUN sed -i "/^PRETTY_NAME=/s/\"$/ Zidenice${BUILD_TIMESTAMP:+ ${BUILD_TIMESTAMP}}\"/" /usr/lib/os-release
+
 ### LINTING
 ## Verify final image and contents are correct.
 RUN bootc container lint
