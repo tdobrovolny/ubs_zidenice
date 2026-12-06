@@ -126,6 +126,12 @@ This should queue your image for the next reboot, which you can do immediately a
 
 The [Containerfile](./Containerfile) defines the operations used to customize the selected image.This file is the entrypoint for your image build, and works exactly like a regular podman Containerfile. For reference, please see the [Podman Documentation](https://docs.podman.io/en/latest/Introduction.html).
 
+GitHub Actions and `just build` pass the UTC build timestamp for the Zidenice display name. To include it when invoking Podman directly, run:
+
+```sh
+podman build --build-arg "BUILD_TIMESTAMP=$(date -u +'%Y-%m-%dT%H:%M:%SZ')" .
+```
+
 ## build.sh
 
 The [build.sh](./build_files/build.sh) file is called from your Containerfile. It is the best place to install new packages or make any other customization to your system. There are customization examples contained within it for your perusal.

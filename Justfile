@@ -89,7 +89,8 @@ sudoif command *args:
 build $target_image=image_name $tag=default_tag:
     #!/usr/bin/env bash
 
-    BUILD_ARGS=()
+    build_timestamp="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+    BUILD_ARGS=(--build-arg "BUILD_TIMESTAMP=${build_timestamp}")
     if [[ -z "$(git status -s)" ]]; then
         BUILD_ARGS+=("--build-arg" "SHA_HEAD_SHORT=$(git rev-parse --short HEAD)")
     fi
