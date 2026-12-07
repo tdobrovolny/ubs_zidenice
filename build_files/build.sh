@@ -21,7 +21,8 @@ mapfile -t rpm_packages < "$(dirname -- "${BASH_SOURCE[0]}")/packages.txt"
 rpm_inventory > "$inventory_dir/base"
 dnf5 install -y "${rpm_packages[@]}"
 rpm_inventory > "$inventory_dir/installed"
-rpm -q --queryformat '%{NAME}.%{ARCH}\n' -- "${rpm_packages[@]}" > "$inventory_dir/requested"
+# DNF can satisfy a requested name with another package, as with iotop-c.
+rpm -q --whatprovides --queryformat '%{NAME}.%{ARCH}\n' -- "${rpm_packages[@]}" > "$inventory_dir/requested"
 
 mkdir -p /usr/share/zidenice
 {

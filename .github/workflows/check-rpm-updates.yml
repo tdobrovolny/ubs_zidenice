@@ -44,7 +44,7 @@ jobs:
               echo "The published image needs an RPM layer inventory."
               exit 100
             fi
-            if ! rpm -q -- "$@"; then
+            if ! rpm -q --whatprovides -- "$@"; then
               echo "A requested RPM is missing from the published image."
               exit 100
             fi
