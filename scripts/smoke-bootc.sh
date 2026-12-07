@@ -56,8 +56,6 @@ trap 'detach_disk && rm -rf -- "$workdir"' EXIT
 # Start a one-shot service in the booted OS using only the VM's kernel arguments.
 mapfile -t rpm_packages < build_files/packages.txt
 printf -v packages_to_check ' %q' "${rpm_packages[@]}"
-smoke_command="exec >/dev/console 2>&1; bootc status --json && rpm -q --whatprovides --$packages_to_check"
-smoke_command+=' && echo ZIDENICE_BOOT_SMOKE_PASSED'
 
 # CoreOS GRUB locates its configuration on a separate filesystem named boot.
 disk="$workdir/disk.raw"
@@ -95,7 +93,9 @@ sudo podman run --rm --privileged --pid=host --ipc=host \
     --generic-image --skip-fetch-check --boot-mount-spec "UUID=$boot_uuid" \
     --karg="root=UUID=$root_uuid" \
     --karg=ignition.platform.id=qemu \
-    --karg="systemd.run=\"/usr/bin/bash -c '$smoke_command'\"" \
+    --karg='systemd.run="/usr/bin/bootc status --json"' \
+    --karg="systemd.run=\"/usr/bin/rpm -q --whatprovides --$packages_to_check\"" \
+    --karg='systemd.run="/usr/bin/echo ZIDENICE_BOOT_SMOKE_PASSED"' \
     --karg=systemd.run_success_action=poweroff --karg=systemd.run_failure_action=poweroff \
     --karg=systemd.default_device_timeout_sec=300s \
     --karg="console=$console,115200n8" /target
@@ -109,4 +109,4 @@ timeout --kill-after=15s 8m "$qemu" -machine "$machine" "${qemu_args[@]}" \
     -drive "if=pflash,format=raw,file=$workdir/vars.fd" \
     -drive "if=virtio,format=raw,file=$disk" \
     | tee "$workdir/serial.log"
-tr -d '\r' < "$workdir/serial.log" | grep -Fx ZIDENICE_BOOT_SMOKE_PASSED
+tr -d '\r' < "$workdir/serial.log" | grep -E '(^|echo\[[0-9]+\]: )ZIDENICE_BOOT_SMOKE_PASSED$'
