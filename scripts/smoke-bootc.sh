@@ -35,10 +35,21 @@ else
     qemu_args=(-accel tcg -cpu max)
 fi
 sudo apt-get update
-sudo apt-get install -y --no-install-recommends "${packages[@]}"
+sudo apt-get install -y --no-install-recommends btrfs-progs dosfstools fdisk "${packages[@]}"
 
 workdir=$(mktemp -d)
-trap 'rm -rf -- "$workdir"' EXIT
+target="$workdir/sysroot"
+loop_device=
+detach_disk() {
+    if mountpoint -q "$target"; then
+        sudo umount --recursive "$target" || return
+    fi
+    if [[ -n "$loop_device" ]]; then
+        sudo losetup --detach "$loop_device" || return
+        loop_device=
+    fi
+}
+trap 'detach_disk && rm -rf -- "$workdir"' EXIT
 
 # Ignition installs a one-shot check into the disposable guest.
 package_list=$(base64 -w 0 build_files/packages.txt)
@@ -55,6 +66,7 @@ EOF
 unit=$(cat <<EOF
 [Unit]
 Description=Check the booted Zidenice image
+FailureAction=poweroff
 
 [Service]
 Type=oneshot
@@ -76,22 +88,45 @@ jq -n --arg script "$(printf '%s\n' "$script" | base64 -w 0)" --arg packages "$p
   }
 ' > "$workdir/smoke.ign"
 
-truncate -s 12G "$workdir/disk.raw"
+# CoreOS GRUB locates its configuration on a separate filesystem named boot.
+disk="$workdir/disk.raw"
+truncate -s 12G "$disk"
+sfdisk "$disk" <<'EOF'
+label: gpt
+size=512MiB, type=U
+size=1GiB, type=L
+type=L
+EOF
+loop_device=$(sudo losetup --find --show --partscan "$disk")
+sudo udevadm settle
+sudo mkfs.vfat -n EFI-SYSTEM "${loop_device}p1"
+sudo mkfs.ext4 -L boot "${loop_device}p2"
+sudo mkfs.btrfs -L root "${loop_device}p3"
+root_uuid=$(sudo blkid -s UUID -o value "${loop_device}p3")
+mkdir -- "$target"
+sudo mount "${loop_device}p3" "$target"
+sudo mkdir "$target/boot"
+sudo mount "${loop_device}p2" "$target/boot"
+sudo mkdir "$target/boot/efi"
+sudo mount "${loop_device}p1" "$target/boot/efi"
+
 sudo podman run --rm --privileged --pid=host --ipc=host \
     --security-opt label=type:unconfined_t \
     -v /dev:/dev -v /var/lib/containers:/var/lib/containers \
-    -v "$workdir:/output" --entrypoint bootc "$image" install to-disk \
-    --filesystem btrfs --generic-image --skip-fetch-check --via-loopback \
+    -v "$target:/target:rbind" --entrypoint bootc "$image" install to-filesystem \
+    --generic-image --skip-fetch-check --boot-mount-spec LABEL=boot \
+    --karg="root=UUID=$root_uuid" \
     --karg=ignition.firstboot --karg=ignition.platform.id=qemu \
-    --karg="console=$console,115200n8" /output/disk.raw
+    --karg="console=$console,115200n8" /target
+detach_disk
 
 cp -- "$variables" "$workdir/vars.fd"
-timeout --kill-after=15s 12m "$qemu" -machine "$machine" "${qemu_args[@]}" \
+timeout --kill-after=15s 5m "$qemu" -machine "$machine" "${qemu_args[@]}" \
     -display none -monitor none -serial stdio -m 4096 -smp 2 \
     -nic none -no-reboot \
     -drive "if=pflash,format=raw,readonly=on,file=$firmware" \
     -drive "if=pflash,format=raw,file=$workdir/vars.fd" \
-    -drive "if=virtio,format=raw,file=$workdir/disk.raw" \
+    -drive "if=virtio,format=raw,file=$disk" \
     -fw_cfg "name=opt/com.coreos/config,file=$workdir/smoke.ign" \
     | tee "$workdir/serial.log"
 tr -d '\r' < "$workdir/serial.log" | grep -Fx ZIDENICE_BOOT_SMOKE_PASSED
