@@ -21,26 +21,65 @@ Both architectures use `ghcr.io/tdobrovolny/ubs_zidenice:latest` on the
 The base image is set in the [Containerfile](Containerfile), and the package
 list is in [build_files/build.sh](build_files/build.sh).
 
+## Configure image signature verification
+
+Use a trusted copy of this repository, including its [Cosign public key](cosign.pub).
+On the target host, install the Zidenice trust rule before switching or rebasing.
+The [configuration script](scripts/configure-image-trust.sh) requires Bash and `jq`.
+
+```sh
+sudo bash scripts/configure-image-trust.sh
+```
+
+The script enables Sigstore signature discovery for the Zidenice repository and
+requires signatures from its key. It preserves other explicit policy rules and
+keeps the original policy in `/etc/containers/policy.json.before-zidenice`.
+If the global default allowed unsigned pulls, the script changes it to `reject`
+as required by signed bootc and rpm-ostree deployments. Container pulls that
+relied on that default need their own policy rule. Review those rules before
+applying the change on a host that runs other containers.
+If you already configure this exact repository in `/etc/containers/registries.d/`,
+consolidate its settings to avoid duplicate repository entries.
+
+Resolve the tag to an immutable digest and verify that digest from the repository
+root. You can run Skopeo and Cosign on a separate workstation and copy the
+verified reference to the target host. After a successful verification, use the
+printed reference exactly as shown for your first deployment.
+
+```sh
+repo=ghcr.io/tdobrovolny/ubs_zidenice
+tag=latest
+digest=$(skopeo inspect --format '{{.Digest}}' "docker://$repo:$tag") &&
+  image="$repo@$digest" &&
+  cosign verify --key cosign.pub "$image" >/dev/null &&
+  printf '%s\n' "$image"
+```
+
+See the [bootc signature policy documentation](https://bootc.dev/bootc/man/bootc-security.7.html#container-image-verification)
+and [uCore rebasing guide](https://projectucore.org/docs/rebasing/).
+
 ## Switch an existing bootc system
 
-On a compatible bootc host, stage the published image for the next boot.
+After configuring trust and verifying the digest, set `image` on the target host
+to the printed `ghcr.io/tdobrovolny/ubs_zidenice@sha256:…` reference and stage it.
 
 ```sh
-sudo bootc status
-sudo bootc switch ghcr.io/tdobrovolny/ubs_zidenice:latest
-sudo bootc status
+sudo bootc switch --enforce-container-sigpolicy "$image" &&
+  sudo bootc status
 ```
 
-Reboot once the staged deployment appears, then run `sudo bootc status` again
-to confirm the booted image. Use `sudo bootc upgrade` to fetch subsequent updates
-from the tracked image reference. See the [bootc upgrade and rollback guide](https://bootc.dev/bootc/upgrades.html).
-
-To verify the published image signature before switching, run Cosign from the
-repository root with the project's [public key](cosign.pub).
+Reboot once the staged deployment appears. Run `sudo bootc status` to confirm
+the booted deployment. Then opt in to updates by switching to the signed
+release tag under the same policy.
 
 ```sh
-cosign verify --key cosign.pub ghcr.io/tdobrovolny/ubs_zidenice:latest
+sudo bootc switch --enforce-container-sigpolicy ghcr.io/tdobrovolny/ubs_zidenice:latest &&
+  sudo bootc status
 ```
+
+Reboot into the staged deployment and confirm that it tracks `:latest`. Use
+`sudo bootc upgrade` for subsequent updates. See the
+[bootc upgrade and rollback guide](https://bootc.dev/bootc/upgrades.html).
 
 ## AWS Graviton
 
@@ -57,18 +96,28 @@ curl -fsSL https://builds.coreos.fedoraproject.org/streams/stable.json |
 Follow the [Fedora CoreOS AWS guide](https://docs.fedoraproject.org/en-US/fedora-coreos/provisioning-aws/)
 to launch the instance and connect as `core`. Supply Ignition as EC2 user data
 if you need host configuration at first boot. The instance needs access to GHCR.
-Confirm `uname -m` reports `aarch64`. On the stock Fedora CoreOS AMI,
-verify the image signature with the repo's `cosign.pub`, then stage the
-image with `rpm-ostree rebase`.
+Confirm `uname -m` reports `aarch64`. Follow
+[Configure image signature verification](#configure-image-signature-verification)
+to install the policy on the instance and resolve and verify the image digest.
+Set `image` to the verified digest reference and use the signed rpm-ostree
+transport on the stock Fedora CoreOS AMI.
 
 ```sh
-image=ghcr.io/tdobrovolny/ubs_zidenice:latest
-cosign verify --key cosign.pub "$image"
-sudo rpm-ostree rebase "ostree-unverified-registry:$image"
+sudo rpm-ostree rebase "ostree-image-signed:docker://$image" &&
+  sudo rpm-ostree status
 ```
 
-Reboot after the rebase succeeds, then check that `sudo bootc status` shows
-Zidenice as the booted image.
+Reboot after the rebase succeeds and confirm the booted image with
+`sudo rpm-ostree status`. Then rebase to the signed release tag to track
+production updates.
+
+```sh
+sudo rpm-ostree rebase ostree-image-signed:docker://ghcr.io/tdobrovolny/ubs_zidenice:latest &&
+  sudo rpm-ostree status
+```
+
+Reboot and confirm the booted deployment tracks the signed `:latest` reference.
+Use `sudo rpm-ostree upgrade` for subsequent updates on this installation path.
 
 To publish a build for Graviton smoke testing, dispatch the build workflow
 with the test-tag option.
@@ -80,10 +129,11 @@ gh workflow run build.yml --ref main -f publish_graviton_test=true
 To test changes on the `test/graviton` branch before merging, use
 `--ref test/graviton` in the same command.
 The workflow summary lists the digest and the run-specific
-`graviton-test-<run-id>-<attempt>` tag. Set `image` to that tagged image
-before running the verification and rebase commands to test a specific build.
-`ghcr.io/tdobrovolny/ubs_zidenice:graviton-test` follows the most recent
-successful test build.
+`graviton-test-<run-id>-<attempt>` tag. Set `tag` to that run-specific tag
+when resolving and verifying the digest, then rebase to the verified digest.
+Keep that deployment pinned during the smoke test by skipping the rebase to
+`:latest`. The moving tag `ghcr.io/tdobrovolny/ubs_zidenice:graviton-test` follows
+the most recent successful test build.
 
 For repeatable launches from your own private AMI, AWS can create an image
 from an EC2 instance after you verify that Zidenice boots. Use a dedicated

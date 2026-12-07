@@ -1,0 +1,3 @@
+docker:
+  ghcr.io/tdobrovolny/ubs_zidenice:
+    use-sigstore-attachments: true
