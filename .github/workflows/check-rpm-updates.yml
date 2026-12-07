@@ -28,7 +28,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Compare installed RPMs with current repositories
+      - name: Check Zidenice RPMs and their layered dependencies
         id: rpms
         shell: bash
         env:
@@ -39,11 +39,17 @@ jobs:
           mapfile -t rpm_packages < build_files/packages.txt
           status=0
           podman run --rm --user 0 --entrypoint /bin/bash "$IMAGE" -euc '
-            if ! rpm -q -- "$@"; then
+            inventory=/usr/share/zidenice/layered-rpms.txt
+            if [[ ! -s "$inventory" ]]; then
+              echo "The published image needs an RPM layer inventory."
+              exit 100
+            fi
+            if ! rpm -q --whatprovides -- "$@"; then
               echo "A requested RPM is missing from the published image."
               exit 100
             fi
-            exec dnf5 --refresh "--setopt=*.skip_if_unavailable=false" check-upgrade "$@"
+            mapfile -t layered_rpms < "$inventory"
+            exec dnf5 --refresh "--setopt=*.skip_if_unavailable=false" check-upgrade "${layered_rpms[@]}"
           ' bash "${rpm_packages[@]}" || status=$?
 
           case "$status" in
