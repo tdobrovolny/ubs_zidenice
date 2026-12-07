@@ -279,6 +279,19 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ github.token }}
 
+  pr_result:
+    name: Container builds and boot tests
+    needs: [check_upstream, build_push]
+    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+    runs-on: ubuntu-24.04
+    permissions: {}
+    steps:
+      - name: Require upstream verification and both build and boot tests
+        env:
+          UPSTREAM_RESULT: ${{ needs.check_upstream.result }}
+          BUILD_RESULT: ${{ needs.build_push.result }}
+        run: test "$UPSTREAM_RESULT" = success && test "$BUILD_RESULT" = success
+
   candidate:
     name: Sign release candidate
     needs: [check_upstream, build_push]

@@ -28,7 +28,8 @@ against the [upstream public key](.github/keys/ucore.pub) committed here and
 builds from the verified platform digests. A daily run checks for base changes
 or available updates to the installed RPMs and their added dependencies.
 
-Pull requests build and boot the image on both architectures. On `main`, CI
+Merging a pull request requires lint and successful build and boot tests on
+both architectures. On `main`, CI
 publishes a signed candidate index and boots that exact digest in an amd64 and
 an arm64 QEMU guest. Each guest checks that the requested RPMs are installed.
 CI then promotes the tested digest and confirms the published tags resolve to
