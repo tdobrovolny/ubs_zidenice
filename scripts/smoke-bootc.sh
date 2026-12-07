@@ -53,42 +53,11 @@ detach_disk() {
 }
 trap 'detach_disk && rm -rf -- "$workdir"' EXIT
 
-# Ignition installs a one-shot check into the disposable guest.
-package_list=$(base64 -w 0 build_files/packages.txt)
-script=$(cat <<'EOF'
-#!/usr/bin/bash
-set -euo pipefail
-bootc status --json
-mapfile -t rpm_packages < /etc/zidenice-smoke-rpms
-rpm -q --whatprovides -- "${rpm_packages[@]}"
-echo ZIDENICE_BOOT_SMOKE_PASSED
-systemctl --no-block poweroff
-EOF
-)
-unit=$(cat <<EOF
-[Unit]
-Description=Check the booted Zidenice image
-FailureAction=poweroff
-
-[Service]
-Type=oneshot
-ExecStart=/usr/bin/bash /etc/zidenice-smoke.sh
-StandardOutput=tty
-StandardError=tty
-TTYPath=/dev/$console
-
-[Install]
-WantedBy=multi-user.target
-EOF
-)
-jq -n --arg script "$(printf '%s\n' "$script" | base64 -w 0)" --arg packages "$package_list" --arg unit "$unit" '
-  def file($path; $data): {path: $path, mode: 420, contents: {source: ("data:;base64," + $data)}};
-  {
-    ignition: {version: "3.4.0"},
-    storage: {files: [file("/etc/zidenice-smoke.sh"; $script), file("/etc/zidenice-smoke-rpms"; $packages)]},
-    systemd: {units: [{name: "zidenice-smoke.service", enabled: true, contents: $unit}]}
-  }
-' > "$workdir/smoke.ign"
+# Start a one-shot service in the booted OS using only the VM's kernel arguments.
+mapfile -t rpm_packages < build_files/packages.txt
+printf -v packages_to_check ' %q' "${rpm_packages[@]}"
+smoke_command="exec >/dev/console 2>&1; bootc status --json && rpm -q --whatprovides --$packages_to_check"
+smoke_command+=' && echo ZIDENICE_BOOT_SMOKE_PASSED'
 
 # CoreOS GRUB locates its configuration on a separate filesystem named boot.
 disk="$workdir/disk.raw"
@@ -125,7 +94,9 @@ sudo podman run --rm --privileged --pid=host --ipc=host \
     -v "$target:/target:rbind" --entrypoint bootc "$image" install to-filesystem \
     --generic-image --skip-fetch-check --boot-mount-spec "UUID=$boot_uuid" \
     --karg="root=UUID=$root_uuid" \
-    --karg=ignition.firstboot --karg=ignition.platform.id=qemu \
+    --karg=ignition.platform.id=qemu \
+    --karg="systemd.run=\"/usr/bin/bash -c '$smoke_command'\"" \
+    --karg=systemd.run_success_action=poweroff --karg=systemd.run_failure_action=poweroff \
     --karg=systemd.default_device_timeout_sec=300s \
     --karg="console=$console,115200n8" /target
 detach_disk
@@ -133,10 +104,9 @@ detach_disk
 cp -- "$variables" "$workdir/vars.fd"
 timeout --kill-after=15s 8m "$qemu" -machine "$machine" "${qemu_args[@]}" \
     -display none -monitor none -serial stdio -m 4096 -smp 4 \
-    -nic user,restrict=on,model=virtio-net-pci -no-reboot \
+    -nic none -no-reboot \
     -drive "if=pflash,format=raw,readonly=on,file=$firmware" \
     -drive "if=pflash,format=raw,file=$workdir/vars.fd" \
     -drive "if=virtio,format=raw,file=$disk" \
-    -fw_cfg "name=opt/com.coreos/config,file=$workdir/smoke.ign" \
     | tee "$workdir/serial.log"
 tr -d '\r' < "$workdir/serial.log" | grep -Fx ZIDENICE_BOOT_SMOKE_PASSED
