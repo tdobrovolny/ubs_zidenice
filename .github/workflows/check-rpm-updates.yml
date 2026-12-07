@@ -1,0 +1,53 @@
+---
+name: Check image RPM updates
+
+on:
+  workflow_call:
+    inputs:
+      runner:
+        type: string
+        required: true
+      image:
+        type: string
+        required: true
+    outputs:
+      updates_available:
+        value: ${{ jobs.check.outputs.updates_available }}
+
+jobs:
+  check:
+    runs-on: ${{ inputs.runner }}
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      updates_available: ${{ steps.rpms.outputs.updates_available }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+        with:
+          persist-credentials: false
+
+      - name: Compare installed RPMs with current repositories
+        id: rpms
+        shell: bash
+        env:
+          IMAGE: ${{ inputs.image }}
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          printf '%s' "$GHCR_TOKEN" | podman login --username "$GITHUB_ACTOR" --password-stdin ghcr.io
+          mapfile -t rpm_packages < build_files/packages.txt
+          status=0
+          podman run --rm --user 0 --entrypoint /bin/bash "$IMAGE" -euc '
+            if ! rpm -q -- "$@"; then
+              echo "A requested RPM is missing from the published image."
+              exit 100
+            fi
+            exec dnf5 --refresh "--setopt=*.skip_if_unavailable=false" check-upgrade "$@"
+          ' bash "${rpm_packages[@]}" || status=$?
+
+          case "$status" in
+            0) echo "updates_available=false" >> "$GITHUB_OUTPUT" ;;
+            100) echo "updates_available=true" >> "$GITHUB_OUTPUT" ;;
+            *) exit "$status" ;;
+          esac

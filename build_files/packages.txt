@@ -1,0 +1,6 @@
+duplicity
+htop
+iotop
+mc
+ncdu
+ceph-common

@@ -41,7 +41,7 @@ jobs:
       base_images: ${{ steps.upstream.outputs.images }}
       timestamp: ${{ steps.upstream.outputs.timestamp }}
       date: ${{ steps.upstream.outputs.date }}
-      build_required: ${{ steps.published.outputs.unchanged != 'true' }}
+      published_images: ${{ steps.published.outputs.images }}
       publish_tags: ${{ steps.release.outputs.tags }}
 
     steps:
@@ -89,10 +89,10 @@ jobs:
           BASE_IMAGES: ${{ steps.upstream.outputs.images }}
         run: |
           printf '%s' "$GHCR_TOKEN" | skopeo login --username "$GITHUB_ACTOR" --password-stdin ghcr.io
-          image="docker://${IMAGE_REGISTRY,,}/${IMAGE_NAME,,}"
+          image="${IMAGE_REGISTRY,,}/${IMAGE_NAME,,}"
           errors=$(mktemp)
           trap 'rm -f "$errors"' EXIT
-          if ! manifest=$(skopeo inspect --retry-times 3 --raw "$image:$DEFAULT_TAG" 2>"$errors"); then
+          if ! manifest=$(skopeo inspect --retry-times 3 --raw "docker://$image:$DEFAULT_TAG" 2>"$errors"); then
             if grep -Eqi 'manifest unknown|name unknown' "$errors"; then
               echo "No published image found. Building both architectures."
               exit 0
@@ -101,6 +101,7 @@ jobs:
             exit 1
           fi
 
+          published_images='{}'
           for arch in amd64 arm64; do
             digest=$(jq -r --arg arch "$arch" 'first(.manifests[]? |
               select(.platform.os == "linux" and .platform.architecture == $arch)).digest // empty' <<< "$manifest")
@@ -108,16 +109,18 @@ jobs:
               echo "Published image is missing Linux $arch. Building both architectures."
               exit 0
             fi
-            config=$(skopeo inspect --override-os linux --override-arch "$arch" --retry-times 3 --config "$image@$digest")
+            ref="$image@$digest"
+            config=$(skopeo inspect --override-os linux --override-arch "$arch" --retry-times 3 --config "docker://$ref")
             published=$(jq -r '.config.Labels["org.opencontainers.image.base.digest"] // ""' <<< "$config")
             upstream=$(jq -r --arg arch "$arch" '.[$arch].digest' <<< "$BASE_IMAGES")
             if [[ "$published" != "$upstream" ]]; then
               echo "The Linux $arch base digest changed. Building both architectures."
               exit 0
             fi
+            published_images=$(jq -c --arg arch "$arch" --arg ref "$ref" '.[$arch] = $ref' <<< "$published_images")
           done
-          echo "Both upstream base digests are unchanged. Skipping the build."
-          echo "unchanged=true" >> "$GITHUB_OUTPUT"
+          echo "Both upstream base digests are unchanged. Checking for RPM updates."
+          echo "images=$published_images" >> "$GITHUB_OUTPUT"
 
       - name: Select publication tags
         id: release
@@ -135,10 +138,39 @@ jobs:
             echo "tags=$DEFAULT_TAG.$BUILD_DATE $BUILD_DATE $DEFAULT_TAG" >> "$GITHUB_OUTPUT"
           fi
 
+  check_rpms_amd64:
+    name: Check RPM versions on Linux amd64
+    needs: check_upstream
+    if: needs.check_upstream.outputs.published_images != ''
+    uses: ./.github/workflows/check-rpm-updates.yml
+    permissions:
+      contents: read
+      packages: read
+    with:
+      runner: ubuntu-24.04
+      image: ${{ fromJSON(needs.check_upstream.outputs.published_images || '{}').amd64 }}
+
+  check_rpms_arm64:
+    name: Check RPM versions on Linux arm64
+    needs: check_upstream
+    if: needs.check_upstream.outputs.published_images != ''
+    uses: ./.github/workflows/check-rpm-updates.yml
+    permissions:
+      contents: read
+      packages: read
+    with:
+      runner: ubuntu-24.04-arm
+      image: ${{ fromJSON(needs.check_upstream.outputs.published_images || '{}').arm64 }}
+
   build_push:
     name: Build Linux ${{ matrix.arch }}
-    needs: check_upstream
-    if: needs.check_upstream.outputs.build_required == 'true'
+    needs: [check_upstream, check_rpms_amd64, check_rpms_arm64]
+    if: >-
+      ${{ !cancelled() && needs.check_upstream.result == 'success' &&
+          (needs.check_upstream.outputs.published_images == '' ||
+           (needs.check_rpms_amd64.result == 'success' && needs.check_rpms_arm64.result == 'success' &&
+            (needs.check_rpms_amd64.outputs.updates_available == 'true' ||
+             needs.check_rpms_arm64.outputs.updates_available == 'true'))) }}
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false

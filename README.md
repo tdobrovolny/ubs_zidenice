@@ -18,8 +18,8 @@ Both architectures use `ghcr.io/tdobrovolny/ubs_zidenice:latest` on the
   and `just build` also append the UTC build timestamp.
 - Runs `bootc container lint` as the final image build step.
 
-The base image is set in the [Containerfile](Containerfile), and the package
-list is in [build_files/build.sh](build_files/build.sh).
+The base image is set in the [Containerfile](Containerfile). The RPMs to install
+and check for updates are listed in [build_files/packages.txt](build_files/packages.txt).
 
 ## Configure image signature verification
 
@@ -237,8 +237,11 @@ The [Build container image](.github/workflows/build.yml) workflow runs on pull
 requests and pushes to `main`, by manual dispatch, and on Sundays at 05:08 UTC.
 README-only pushes are excluded. CI resolves the uCore manifest digest for
 each architecture and builds each image on a native runner. On the first
-attempt of a scheduled run, it skips the build when the base digests for both
-architectures match the ones recorded in `:latest`.
+attempt of a scheduled run, CI compares both base digests with `:latest`.
+If the base digests match, DNF checks the RPMs installed in each published
+architecture against refreshed repository metadata. A newer or missing
+listed RPM on either architecture triggers a build for both. The check fails
+the workflow if it cannot refresh the enabled repositories.
 
 Production publishing runs on the default branch outside pull requests. After
 both builds succeed, the workflow signs the multi-architecture index with Cosign

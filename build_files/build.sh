@@ -9,8 +9,9 @@ set -ouex pipefail
 # List of rpmfusion packages can be found here:
 # https://mirrors.rpmfusion.org/mirrorlist?path=free/fedora/updates/43/x86_64/repoview/index.html&protocol=https&redirect=1
 
-# this installs a package from fedora repos
-dnf5 install -y duplicity htop iotop mc ncdu ceph-common
+# The scheduled version check uses this same list.
+mapfile -t rpm_packages < "$(dirname -- "${BASH_SOURCE[0]}")/packages.txt"
+dnf5 install -y "${rpm_packages[@]}"
 
 # Use a COPR Example:
 #
