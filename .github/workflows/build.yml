@@ -5,7 +5,7 @@ on:
     branches:
       - main
   schedule:
-    - cron: '08 5 * * 0'  # 5:08am UTC every Sunday
+    - cron: '08 5 * * *'  # 5:08am UTC every day
   push:
     branches:
       - main
@@ -25,6 +25,7 @@ env:
   IMAGE_NAME: "${{ github.event.repository.name }}"  # output image name, usually same as repo name
   IMAGE_REGISTRY: "ghcr.io/${{ github.repository_owner }}"  # do not edit
   DEFAULT_TAG: "latest"
+  COSIGN_VERSION: 'v2.6.1'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref || github.run_id }}
@@ -32,7 +33,7 @@ concurrency:
 
 jobs:
   check_upstream:
-    name: Check upstream image digest
+    name: Verify upstream image
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -50,6 +51,11 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6  # v4.1.2
+        with:
+          cosign-release: ${{ env.COSIGN_VERSION }}
+
       - name: Resolve Linux amd64 and arm64 base images
         id: upstream
         shell: bash
@@ -64,15 +70,20 @@ jobs:
             upstream="$name@${upstream##*@}"
           fi
 
-          manifest=$(skopeo inspect --retry-times 3 --raw "docker://$upstream")
+          manifest=$(mktemp)
+          trap 'rm -f -- "$manifest"' EXIT
+          skopeo inspect --retry-times 3 --raw "docker://$upstream" > "$manifest"
+          index_digest=$(skopeo manifest-digest "$manifest")
+          cosign verify --key .github/keys/ucore.pub "$name@$index_digest" > /dev/null
           images=$(jq -ce --arg name "$name" '
+            . as $index |
             reduce ["amd64", "arm64"][] as $arch ({};
               .[$arch] = ([
                 $index.manifests[]? |
                 select(.platform.os == "linux" and .platform.architecture == $arch)
               ][0].digest // error("Missing Linux " + $arch + " base image") |
               {digest: ., image: ($name + "@" + .)}))
-          ' -n --argjson index "$manifest")
+          ' "$manifest")
           timestamp=$(date -u +'%Y-%m-%dT%H:%M:%SZ')
           {
             echo "images=$images"
@@ -240,6 +251,15 @@ jobs:
             BUILD_TIMESTAMP=${{ needs.check_upstream.outputs.timestamp }}
           oci: false
 
+      - name: Boot the pull request image
+        if: github.event_name == 'pull_request'
+        env:
+          LOCAL_IMAGE: localhost/${{ env.IMAGE_NAME }}:build-${{ github.run_id }}-${{ matrix.arch }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          podman save "$LOCAL_IMAGE" | sudo podman load
+          bash scripts/smoke-bootc.sh "$LOCAL_IMAGE" "$ARCH"
+
       - name: Login to GitHub Container Registry
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
         if: needs.check_upstream.outputs.publish_tags != ''
@@ -258,16 +278,25 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ github.token }}
 
-  publish:
-    name: Publish multi-architecture image
+  candidate:
+    name: Sign release candidate
     needs: [check_upstream, build_push]
-    if: needs.check_upstream.outputs.publish_tags != ''
+    if: >-
+      ${{ !cancelled() && needs.check_upstream.result == 'success' &&
+          needs.build_push.result == 'success' && needs.check_upstream.outputs.publish_tags != '' }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
       packages: write
+    outputs:
+      image: ${{ steps.sign.outputs.image }}
 
     steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+        with:
+          persist-credentials: false
+
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
         with:
@@ -278,16 +307,16 @@ jobs:
       - name: Install Cosign
         uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6  # v4.1.2
         with:
-          cosign-release: 'v2.6.1'
+          cosign-release: ${{ env.COSIGN_VERSION }}
 
-      - name: Publish and sign image index
+      - name: Publish and sign candidate index
+        id: sign
         shell: bash
         env:
-          PUBLISH_TAGS: ${{ needs.check_upstream.outputs.publish_tags }}
           COSIGN_PRIVATE_KEY: ${{ secrets.SIGNING_SECRET }}
         run: |
           image="${IMAGE_REGISTRY,,}/${IMAGE_NAME,,}"
-          index_tag="build-${GITHUB_RUN_ID}-index"
+          index_tag="candidate-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           digest_file=$(mktemp)
           trap 'rm -f "$digest_file"' EXIT
 
@@ -295,16 +324,99 @@ jobs:
           for arch in amd64 arm64; do
             ref="docker://$image:build-${GITHUB_RUN_ID}-$arch"
             config=$(skopeo inspect --override-os linux --override-arch "$arch" --retry-times 3 --config "$ref")
-            jq -e --arg arch "$arch" '.os == "linux" and .architecture == $arch' <<< "$config" > /dev/null
+            jq -e --arg arch "$arch" --arg revision "$GITHUB_SHA" '
+              .os == "linux" and .architecture == $arch and
+              .config.Labels["org.opencontainers.image.revision"] == $revision
+            ' <<< "$config" > /dev/null
             podman manifest add --os linux --arch "$arch" localhost/zidenice-index "$ref"
           done
           podman manifest push --all --digestfile "$digest_file" localhost/zidenice-index "docker://$image:$index_tag"
           index="$image@$(cat "$digest_file")"
           cosign sign -y --key env://COSIGN_PRIVATE_KEY "$index"
+          cosign verify --key cosign.pub "$index" > /dev/null
+          echo "image=$index" >> "$GITHUB_OUTPUT"
 
+  boot_candidate:
+    name: Boot candidate on Linux ${{ matrix.arch }}
+    needs: candidate
+    if: ${{ !cancelled() && needs.candidate.result == 'success' }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+        with:
+          persist-credentials: false
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6  # v4.1.2
+        with:
+          cosign-release: ${{ env.COSIGN_VERSION }}
+
+      - name: Verify and boot the signed candidate
+        env:
+          IMAGE: ${{ needs.candidate.outputs.image }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          cosign verify --key cosign.pub "$IMAGE" > /dev/null
+          sudo podman pull "$IMAGE"
+          bash scripts/smoke-bootc.sh "$IMAGE" "$ARCH"
+
+  publish:
+    name: Promote tested image
+    needs: [check_upstream, candidate, boot_candidate]
+    if: >-
+      ${{ !cancelled() && needs.check_upstream.result == 'success' &&
+          needs.candidate.result == 'success' && needs.boot_candidate.result == 'success' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+        with:
+          persist-credentials: false
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6  # v4.1.2
+        with:
+          cosign-release: ${{ env.COSIGN_VERSION }}
+
+      - name: Promote and verify tags
+        shell: bash
+        env:
+          index: ${{ needs.candidate.outputs.image }}
+          PUBLISH_TAGS: ${{ needs.check_upstream.outputs.publish_tags }}
+        run: |
+          image=${index%@*}
+          expected=${index##*@}
+          manifest=$(mktemp)
+          trap 'rm -f -- "$manifest"' EXIT
           read -r -a tags <<< "$PUBLISH_TAGS"
           for tag in "${tags[@]}"; do
             skopeo copy --all --preserve-digests --retry-times 3 "docker://$index" "docker://$image:$tag"
+            skopeo inspect --raw --retry-times 3 "docker://$image:$tag" > "$manifest"
+            test "$(skopeo manifest-digest "$manifest")" = "$expected"
+            cosign verify --key cosign.pub "$image:$tag" > /dev/null
           done
 
           {

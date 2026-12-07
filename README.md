@@ -9,7 +9,7 @@ Both architectures use `ghcr.io/tdobrovolny/ubs_zidenice:latest` on the
 
 ## Image customizations
 
-- Installs `duplicity` for backups, `htop` and `iotop` for monitoring, `mc`
+- Installs `duplicity` for backups, `btop`, `htop`, and `iotop` for monitoring, `mc`
   for file management, `ncdu` for disk usage analysis, and `ceph-common`
   for Ceph client utilities.
   For the packages inherited from the base image, see the official
@@ -20,6 +20,20 @@ Both architectures use `ghcr.io/tdobrovolny/ubs_zidenice:latest` on the
 
 The base image is set in the [Containerfile](Containerfile). The RPMs to install
 and check for updates are listed in [build_files/packages.txt](build_files/packages.txt).
+
+## Container image releases
+
+The [build workflow](.github/workflows/build.yml) verifies the uCore index
+against the [upstream public key](.github/keys/ucore.pub) committed here and
+builds from the verified platform digests. A daily run checks for base changes
+or available updates to the installed RPMs and their added dependencies.
+
+Pull requests build and boot the image on both architectures. On `main`, CI
+publishes a signed candidate index and boots that exact digest in an amd64 and
+an arm64 QEMU guest. Each guest checks that the requested RPMs are installed.
+CI then promotes the tested digest and confirms the published tags resolve to
+it and have a valid signature. The hosted arm64 test uses QEMU and does not
+replace a Graviton deployment test.
 
 ## Configure image signature verification
 
