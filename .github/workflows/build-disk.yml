@@ -21,7 +21,9 @@ on:
       - main
     paths:
       - 'disk_config/disk.toml'
+      - 'disk_config/qcow2.toml'
       - 'disk_config/iso.toml'
+      - 'scripts/build-qcow2.sh'
       - '.github/workflows/build-disk.yml'
 
 env:
@@ -71,16 +73,61 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
 
-      - name: Build disk images
-        id: build
+      - name: Build QCOW2
+        if: matrix.disk-type == 'qcow2'
+        shell: bash
+        run: |
+          image="$IMAGE_REGISTRY/$IMAGE_NAME:$DEFAULT_TAG"
+          sudo podman pull "$image"
+          bash scripts/build-qcow2.sh "$image" output/qcow2
+
+      - name: Verify the QCOW2 filesystem and size
+        if: matrix.disk-type == 'qcow2'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-utils fdisk btrfs-progs
+          qcow2=output/qcow2/disk.qcow2
+          raw=$(mktemp --suffix=.raw)
+          loop_device=
+          trap '
+            if [[ -n "$loop_device" ]]; then
+              sudo losetup --detach "$loop_device"
+            fi
+            rm -f -- "$raw"
+          ' EXIT
+
+          qemu-img check -f qcow2 "$qcow2"
+          qemu-img convert -f qcow2 -O raw "$qcow2" "$raw"
+          partitions=$(sfdisk --json "$raw" | jq -er '
+            .partitiontable | .sectorsize as $sector |
+            .partitions[] | [(.start * $sector), (.size * $sector)] | @tsv')
+          while IFS=$'\t' read -r offset size; do
+            if [[ $(blkid -p --offset "$offset" --size "$size" -s TYPE -o value "$raw") == btrfs ]]; then
+              loop_device=$(sudo losetup --find --show --read-only --offset "$offset" --sizelimit "$size" "$raw")
+              total_bytes=$(sudo btrfs inspect-internal dump-super "$loop_device" | awk '$1 == "total_bytes" {print $2}')
+              printf 'Btrfs filesystem size: %s bytes\n' "$total_bytes"
+              if ! test "$total_bytes" -ge $((10 * 1024 ** 3)); then
+                echo "Btrfs filesystem must be at least 10 GiB." >&2
+                exit 1
+              fi
+              exit 0
+            fi
+          done <<< "$partitions"
+          echo "No Btrfs filesystem found in the QCOW2 image." >&2
+          exit 1
+
+      - name: Build Anaconda ISO
+        id: iso
+        if: matrix.disk-type == 'anaconda-iso'
         uses: osbuild/bootc-image-builder-action@main
         with:
           builder-image: ${{ env.BIB_IMAGE }}
-          config-file: ${{ matrix.disk-type == 'anaconda-iso' && './disk_config/iso.toml' || './disk_config/disk.toml' }}
+          config-file: ./disk_config/iso.toml
           image: ${{ env.IMAGE_REGISTRY }}/${{ env.IMAGE_NAME }}:${{ env.DEFAULT_TAG }}
           rootfs: btrfs
           chown: ${{ env.USER_UID }}:${{ env.USER_GID }}
-          types: ${{ matrix.disk-type }}
+          types: anaconda-iso
           additional-args: --use-librepo=True
 
       - name: Upload disk images and Checksum to Job Artifacts
@@ -88,7 +135,7 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: zidenice-${{ matrix.disk-type }}
-          path: ${{ steps.build.outputs.output-directory }}
+          path: ${{ matrix.disk-type == 'qcow2' && 'output' || steps.iso.outputs.output-directory }}
           if-no-files-found: error
           retention-days: 0
           compression-level: 0
@@ -103,7 +150,7 @@ jobs:
           RCLONE_CONFIG_S3_SECRET_ACCESS_KEY: ${{ secrets.S3_SECRET_ACCESS_KEY }}
           RCLONE_CONFIG_S3_REGION: ${{ secrets.S3_REGION }}
           RCLONE_CONFIG_S3_ENDPOINT: ${{ secrets.S3_ENDPOINT }}
-          SOURCE_DIR: ${{ steps.build.outputs.output-directory }}
+          SOURCE_DIR: ${{ matrix.disk-type == 'qcow2' && 'output' || steps.iso.outputs.output-directory }}
           S3_BUCKET: ${{ secrets.S3_BUCKET_NAME }}
         run: |
           sudo apt-get update

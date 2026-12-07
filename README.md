@@ -206,9 +206,11 @@ restore the inline `# pragma: allowlist secret` comment on that revision.
 
 ## Disk images
 
-The local disk recipes use Bootc Image Builder with privileged Podman via
-`sudo`. QCOW2 and RAW use the locally built image above. To build an ISO that
-tracks updates from GHCR after installation, use the published image.
+The local disk recipes use privileged Podman via `sudo`. QCOW2 uses the
+unified Image Builder CLI pinned by digest. RAW and Anaconda ISO use Bootc
+Image Builder. QCOW2 and RAW default to the locally built image above. To
+build an ISO that tracks updates from GHCR after installation, use the
+published image.
 
 ```sh
 just build-qcow2
@@ -222,8 +224,10 @@ just build-iso ghcr.io/tdobrovolny/ubs_zidenice latest
 | RAW | `output/image/disk.raw` |
 | Anaconda ISO | `output/bootiso/install.iso` |
 
-QCOW2 and RAW use Btrfs and [disk_config/disk.toml](disk_config/disk.toml),
-which specifies a minimum root filesystem size of 10 GiB.
+QCOW2 uses [disk_config/qcow2.toml](disk_config/qcow2.toml) with a Btrfs root
+subvolume on a partition of at least 10 GiB. CI verifies the resulting QCOW2
+and checks the actual Btrfs filesystem size. RAW uses Btrfs with a minimum
+root filesystem size of 10 GiB from [disk_config/disk.toml](disk_config/disk.toml).
 [disk_config/iso.toml](disk_config/iso.toml) configures an interactive
 Anaconda installer. The ISO embeds the bootc image passed to the builder.
 

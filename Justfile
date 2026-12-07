@@ -177,7 +177,8 @@ _rebuild-bib $target_image $tag $type $config: (build target_image tag) && (_bui
 
 # Build a QCOW2 virtual machine image
 [group('Build Virtal Machine Image')]
-build-qcow2 $target_image=("localhost/" + image_name) $tag=default_tag: && (_build-bib target_image tag "qcow2" "disk_config/disk.toml")
+build-qcow2 $target_image=("localhost/" + image_name) $tag=default_tag: (_rootful_load_image target_image tag)
+    bash scripts/build-qcow2.sh "${target_image}:${tag}" output/qcow2
 
 # Build a RAW virtual machine image
 [group('Build Virtal Machine Image')]
@@ -189,7 +190,7 @@ build-iso $target_image=("localhost/" + image_name) $tag=default_tag: && (_build
 
 # Rebuild a QCOW2 virtual machine image
 [group('Build Virtal Machine Image')]
-rebuild-qcow2 $target_image=("localhost/" + image_name) $tag=default_tag: && (_rebuild-bib target_image tag "qcow2" "disk_config/disk.toml")
+rebuild-qcow2 $target_image=("localhost/" + image_name) $tag=default_tag: (build target_image tag) && (build-qcow2 target_image tag)
 
 # Rebuild a RAW virtual machine image
 [group('Build Virtal Machine Image')]
