@@ -13,6 +13,7 @@ case "$2" in
         firmware=/usr/share/OVMF/OVMF_CODE_4M.fd
         variables=/usr/share/OVMF/OVMF_VARS_4M.fd
         machine=q35
+        emulated_cpu=max
         console=ttyS0
         packages=(qemu-system-x86 ovmf)
         ;;
@@ -21,6 +22,7 @@ case "$2" in
         firmware=/usr/share/AAVMF/AAVMF_CODE.fd
         variables=/usr/share/AAVMF/AAVMF_VARS.fd
         machine=virt
+        emulated_cpu='max,pauth-impdef=on'
         console=ttyAMA0
         packages=(qemu-system-arm qemu-efi-aarch64)
         ;;
@@ -32,7 +34,7 @@ esac
 if [[ -w /dev/kvm ]]; then
     qemu_args=(-accel kvm -cpu host)
 else
-    qemu_args=(-accel tcg -cpu max)
+    qemu_args=(-accel tcg,thread=multi -cpu "$emulated_cpu")
 fi
 sudo apt-get update
 sudo apt-get install -y --no-install-recommends btrfs-progs dosfstools fdisk "${packages[@]}"
@@ -91,12 +93,18 @@ jq -n --arg script "$(printf '%s\n' "$script" | base64 -w 0)" --arg packages "$p
 # CoreOS GRUB locates its configuration on a separate filesystem named boot.
 disk="$workdir/disk.raw"
 truncate -s 12G "$disk"
-sfdisk "$disk" <<'EOF'
+{
+    cat <<'EOF'
 label: gpt
 size=512MiB, type=U
 size=1GiB, type=L
-type=L
+size=10GiB, type=L
 EOF
+    if [[ "$2" == amd64 ]]; then
+        # bootupd installs both the BIOS and the UEFI components on amd64.
+        echo 'size=2MiB, type=21686148-6449-6E6F-744E-656564454649'
+    fi
+} | sfdisk "$disk"
 loop_device=$(sudo losetup --find --show --partscan "$disk")
 sudo udevadm settle
 sudo mkfs.vfat -n EFI-SYSTEM "${loop_device}p1"
@@ -118,13 +126,14 @@ sudo podman run --rm --privileged --pid=host --ipc=host \
     --generic-image --skip-fetch-check --boot-mount-spec "UUID=$boot_uuid" \
     --karg="root=UUID=$root_uuid" \
     --karg=ignition.firstboot --karg=ignition.platform.id=qemu \
+    --karg=systemd.default_device_timeout_sec=300s \
     --karg="console=$console,115200n8" /target
 detach_disk
 
 cp -- "$variables" "$workdir/vars.fd"
-timeout --kill-after=15s 5m "$qemu" -machine "$machine" "${qemu_args[@]}" \
-    -display none -monitor none -serial stdio -m 4096 -smp 2 \
-    -nic none -no-reboot \
+timeout --kill-after=15s 8m "$qemu" -machine "$machine" "${qemu_args[@]}" \
+    -display none -monitor none -serial stdio -m 4096 -smp 4 \
+    -nic user,restrict=on,model=virtio-net-pci -no-reboot \
     -drive "if=pflash,format=raw,readonly=on,file=$firmware" \
     -drive "if=pflash,format=raw,file=$workdir/vars.fd" \
     -drive "if=virtio,format=raw,file=$disk" \
