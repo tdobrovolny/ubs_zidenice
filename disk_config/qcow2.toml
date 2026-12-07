@@ -1,0 +1,7 @@
+[[customizations.disk.partitions]]
+type = "btrfs"
+minsize = "10 GiB"
+
+[[customizations.disk.partitions.subvolumes]]
+name = "root"
+mountpoint = "/"
