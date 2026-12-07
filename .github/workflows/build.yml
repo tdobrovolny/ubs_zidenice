@@ -182,6 +182,7 @@ jobs:
             (needs.check_rpms_amd64.outputs.updates_available == 'true' ||
              needs.check_rpms_arm64.outputs.updates_available == 'true'))) }}
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -416,10 +417,25 @@ jobs:
             skopeo copy --all --preserve-digests --retry-times 3 "docker://$index" "docker://$image:$tag"
             skopeo inspect --raw --retry-times 3 "docker://$image:$tag" > "$manifest"
             test "$(skopeo manifest-digest "$manifest")" = "$expected"
-            cosign verify --key cosign.pub "$image:$tag" > /dev/null
+            cosign verify --key cosign.pub "$image:$tag" |
+              jq -e --arg digest "$expected" 'any(.[]; .critical.image["docker-manifest-digest"] == $digest)' > /dev/null
           done
 
           {
             printf '### Published image\n\n'
             printf -- "- \`%s\`\n" "$index" "${tags[@]/#/$image:}"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  release_result:
+    name: Require promotion after a release build
+    needs: [check_upstream, build_push, publish]
+    if: >-
+      ${{ !cancelled() && needs.check_upstream.result == 'success' &&
+          needs.build_push.result == 'success' && needs.check_upstream.outputs.publish_tags != '' }}
+    runs-on: ubuntu-24.04
+    permissions: {}
+    steps:
+      - name: Require successful promotion
+        env:
+          PUBLISH_RESULT: ${{ needs.publish.result }}
+        run: test "$PUBLISH_RESULT" = success

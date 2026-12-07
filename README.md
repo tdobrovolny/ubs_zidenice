@@ -9,8 +9,8 @@ Both architectures use `ghcr.io/tdobrovolny/ubs_zidenice:latest` on the
 
 ## Image customizations
 
-- Installs `duplicity` for backups, `btop`, `htop`, and `iotop` for monitoring, `mc`
-  for file management, `ncdu` for disk usage analysis, and `ceph-common`
+- Installs `duplicity` for backups, `btop`, `htop`, and `iotop` for monitoring,
+  `mc` for file management, `ncdu` for disk usage analysis, and `ceph-common`
   for Ceph client utilities.
   For the packages inherited from the base image, see the official
   [uCore Stable package inventory (SBOM)](https://projectucore.org/docs/verification/#software-bill-of-materials).

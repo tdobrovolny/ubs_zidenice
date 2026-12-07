@@ -9,7 +9,7 @@ fi
 image=$1
 case "$2" in
     amd64)
-        qemu=qemu-system-x86_64
+        qemu='qemu-system-x86_64'
         firmware=/usr/share/OVMF/OVMF_CODE_4M.fd
         variables=/usr/share/OVMF/OVMF_VARS_4M.fd
         machine=q35
@@ -17,7 +17,7 @@ case "$2" in
         packages=(qemu-system-x86 ovmf)
         ;;
     arm64)
-        qemu=qemu-system-aarch64
+        qemu='qemu-system-aarch64'
         firmware=/usr/share/AAVMF/AAVMF_CODE.fd
         variables=/usr/share/AAVMF/AAVMF_VARS.fd
         machine=virt
@@ -81,7 +81,7 @@ sudo podman run --rm --privileged --pid=host --ipc=host \
     --security-opt label=type:unconfined_t \
     -v /dev:/dev -v /var/lib/containers:/var/lib/containers \
     -v "$workdir:/output" --entrypoint bootc "$image" install to-disk \
-    --generic-image --skip-fetch-check --via-loopback \
+    --filesystem btrfs --generic-image --skip-fetch-check --via-loopback \
     --karg=ignition.firstboot --karg=ignition.platform.id=qemu \
     --karg="console=$console,115200n8" /output/disk.raw
 
