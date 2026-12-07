@@ -73,7 +73,8 @@ the booted deployment. Then opt in to updates by switching to the signed
 release tag under the same policy.
 
 ```sh
-sudo bootc switch --enforce-container-sigpolicy ghcr.io/tdobrovolny/ubs_zidenice:latest &&
+sudo bootc switch --enforce-container-sigpolicy \
+  ghcr.io/tdobrovolny/ubs_zidenice:latest &&
   sudo bootc status
 ```
 
@@ -112,7 +113,8 @@ Reboot after the rebase succeeds and confirm the booted image with
 production updates.
 
 ```sh
-sudo rpm-ostree rebase ostree-image-signed:docker://ghcr.io/tdobrovolny/ubs_zidenice:latest &&
+sudo rpm-ostree rebase \
+  ostree-image-signed:docker://ghcr.io/tdobrovolny/ubs_zidenice:latest &&
   sudo rpm-ostree status
 ```
 

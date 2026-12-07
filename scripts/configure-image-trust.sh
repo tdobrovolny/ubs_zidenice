@@ -6,7 +6,7 @@ if (( $# > 1 )); then
     exit 2
 fi
 
-script_dir=$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+script_dir=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 config_dir=${1:-/etc/containers}
 repository=ghcr.io/tdobrovolny/ubs_zidenice
 policy="$config_dir/policy.json"
