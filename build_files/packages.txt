@@ -1,4 +1,5 @@
 duplicity
+btop
 htop
 iotop
 mc
