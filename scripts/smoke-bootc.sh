@@ -34,7 +34,7 @@ esac
 if [[ -w /dev/kvm ]]; then
     qemu_args=(-accel kvm -cpu host)
 else
-    qemu_args=(-accel tcg,thread=multi -cpu "$emulated_cpu")
+    qemu_args=(-accel 'tcg,thread=multi' -cpu "$emulated_cpu")
 fi
 sudo apt-get update
 sudo apt-get install -y --no-install-recommends btrfs-progs dosfstools fdisk "${packages[@]}"
