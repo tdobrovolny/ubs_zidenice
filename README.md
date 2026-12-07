@@ -44,7 +44,7 @@ cosign verify --key cosign.pub ghcr.io/tdobrovolny/ubs_zidenice:latest
 
 ## AWS Graviton
 
-Start a Graviton EC2 instance, such as a `t4g.small`, using the official
+Start a Graviton EC2 instance, such as a `t4g.micro`, using the official
 Fedora CoreOS Stable ARM64 AMI for your region. For example, look up the AMI for
 Frankfurt (`eu-central-1`) in Fedora's stream metadata.
 
@@ -57,9 +57,33 @@ curl -fsSL https://builds.coreos.fedoraproject.org/streams/stable.json |
 Follow the [Fedora CoreOS AWS guide](https://docs.fedoraproject.org/en-US/fedora-coreos/provisioning-aws/)
 to launch the instance and connect as `core`. Supply Ignition as EC2 user data
 if you need host configuration at first boot. The instance needs access to GHCR.
-Confirm `uname -m` reports `aarch64`, then follow
-[the bootc switch steps above](#switch-an-existing-bootc-system). After
-rebooting, check that `sudo bootc status` shows Zidenice as the booted image.
+Confirm `uname -m` reports `aarch64`. On the stock Fedora CoreOS AMI,
+verify the image signature with the repo's `cosign.pub`, then stage the
+image with `rpm-ostree rebase`.
+
+```sh
+image=ghcr.io/tdobrovolny/ubs_zidenice:latest
+cosign verify --key cosign.pub "$image"
+sudo rpm-ostree rebase "ostree-unverified-registry:$image"
+```
+
+Reboot after the rebase succeeds, then check that `sudo bootc status` shows
+Zidenice as the booted image.
+
+To publish a build for Graviton smoke testing, dispatch the build workflow
+with the test-tag option.
+
+```sh
+gh workflow run build.yml --ref main -f publish_graviton_test=true
+```
+
+To test changes on the `test/graviton` branch before merging, use
+`--ref test/graviton` in the same command.
+The workflow summary lists the digest and the run-specific
+`graviton-test-<run-id>-<attempt>` tag. Set `image` to that tagged image
+before running the verification and rebase commands to test a specific build.
+`ghcr.io/tdobrovolny/ubs_zidenice:graviton-test` follows the most recent
+successful test build.
 
 For repeatable launches from your own private AMI, AWS can create an image
 from an EC2 instance after you verify that Zidenice boots. Use a dedicated
@@ -166,8 +190,8 @@ each architecture and builds each image on a native runner. On the first
 attempt of a scheduled run, it skips the build when the base digests for both
 architectures match the ones recorded in `:latest`.
 
-Publishing runs on the default branch outside pull requests. After both
-builds succeed, the workflow signs the multi-architecture index with Cosign
+Production publishing runs on the default branch outside pull requests. After
+both builds succeed, the workflow signs the multi-architecture index with Cosign
 using the `SIGNING_SECRET` repository secret and publishes it as `latest`,
 `latest.YYYYMMDD`, and `YYYYMMDD`.
 
