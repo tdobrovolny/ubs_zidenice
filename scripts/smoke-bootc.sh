@@ -102,6 +102,7 @@ sudo udevadm settle
 sudo mkfs.vfat -n EFI-SYSTEM "${loop_device}p1"
 sudo mkfs.ext4 -L boot "${loop_device}p2"
 sudo mkfs.btrfs -L root "${loop_device}p3"
+boot_uuid=$(sudo blkid -s UUID -o value "${loop_device}p2")
 root_uuid=$(sudo blkid -s UUID -o value "${loop_device}p3")
 mkdir -- "$target"
 sudo mount "${loop_device}p3" "$target"
@@ -114,7 +115,7 @@ sudo podman run --rm --privileged --pid=host --ipc=host \
     --security-opt label=type:unconfined_t \
     -v /dev:/dev -v /var/lib/containers:/var/lib/containers \
     -v "$target:/target:rbind" --entrypoint bootc "$image" install to-filesystem \
-    --generic-image --skip-fetch-check --boot-mount-spec LABEL=boot \
+    --generic-image --skip-fetch-check --boot-mount-spec "UUID=$boot_uuid" \
     --karg="root=UUID=$root_uuid" \
     --karg=ignition.firstboot --karg=ignition.platform.id=qemu \
     --karg="console=$console,115200n8" /target
