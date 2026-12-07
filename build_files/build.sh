@@ -9,9 +9,26 @@ set -ouex pipefail
 # List of rpmfusion packages can be found here:
 # https://mirrors.rpmfusion.org/mirrorlist?path=free/fedora/updates/43/x86_64/repoview/index.html&protocol=https&redirect=1
 
-# The scheduled version check uses this same list.
+# Record the RPMs added or upgraded by this layer, including dependencies.
+rpm_inventory() {
+    rpm -qa --queryformat '%{NAME}.%{ARCH}\t%{EPOCHNUM}:%{VERSION}-%{RELEASE}\n' | LC_ALL=C sort -u
+}
+
+inventory_dir=$(mktemp -d)
+trap 'rm -rf -- "$inventory_dir"' EXIT
+
 mapfile -t rpm_packages < "$(dirname -- "${BASH_SOURCE[0]}")/packages.txt"
+rpm_inventory > "$inventory_dir/base"
 dnf5 install -y "${rpm_packages[@]}"
+rpm_inventory > "$inventory_dir/installed"
+rpm -q --queryformat '%{NAME}.%{ARCH}\n' -- "${rpm_packages[@]}" > "$inventory_dir/requested"
+
+mkdir -p /usr/share/zidenice
+{
+    cat "$inventory_dir/requested"
+    LC_ALL=C comm -13 "$inventory_dir/base" "$inventory_dir/installed" |
+        awk '!/^gpg-pubkey\./ { print $1 }'
+} | LC_ALL=C sort -u > /usr/share/zidenice/layered-rpms.txt
 
 # Use a COPR Example:
 #

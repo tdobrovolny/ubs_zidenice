@@ -131,8 +131,7 @@ jobs:
           PUBLISH_GRAVITON_TEST: ${{ inputs.publish_graviton_test }}
         run: |
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch &&
-                ( "$GITHUB_REF" == refs/heads/test/graviton ||
-                  ( "$GITHUB_REF" == "refs/heads/$DEFAULT_BRANCH" && "$PUBLISH_GRAVITON_TEST" == true ) ) ]]; then
+                "$GITHUB_REF" == "refs/heads/$DEFAULT_BRANCH" && "$PUBLISH_GRAVITON_TEST" == true ]]; then
             echo "tags=graviton-test-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT} graviton-test" >> "$GITHUB_OUTPUT"
           elif [[ "$GITHUB_EVENT_NAME" != pull_request && "$GITHUB_REF" == "refs/heads/$DEFAULT_BRANCH" ]]; then
             echo "tags=$DEFAULT_TAG.$BUILD_DATE $BUILD_DATE $DEFAULT_TAG" >> "$GITHUB_OUTPUT"

@@ -121,15 +121,13 @@ sudo rpm-ostree rebase \
 Reboot and confirm the booted deployment tracks the signed `:latest` reference.
 Use `sudo rpm-ostree upgrade` for subsequent updates on this installation path.
 
-To publish a build for Graviton smoke testing, dispatch the build workflow
-with the test-tag option.
+To publish a build from `main` for Graviton smoke testing, dispatch the build
+workflow with the test-tag option.
 
 ```sh
 gh workflow run build.yml --ref main -f publish_graviton_test=true
 ```
 
-To test changes on the `test/graviton` branch before merging, use
-`--ref test/graviton` in the same command.
 The workflow summary lists the digest and the run-specific
 `graviton-test-<run-id>-<attempt>` tag. Set `tag` to that run-specific tag
 when resolving and verifying the digest, then rebase to the verified digest.
@@ -244,10 +242,12 @@ requests and pushes to `main`, by manual dispatch, and on Sundays at 05:08 UTC.
 README-only pushes are excluded. CI resolves the uCore manifest digest for
 each architecture and builds each image on a native runner. On the first
 attempt of a scheduled run, CI compares both base digests with `:latest`.
-If the base digests match, DNF checks the RPMs installed in each published
-architecture against refreshed repository metadata. A newer or missing
-listed RPM on either architecture triggers a build for both. The check fails
-the workflow if it cannot refresh the enabled repositories.
+If the base digests match, DNF checks the RPMs requested by Zidenice and any
+dependencies added or upgraded by its build against refreshed repository
+metadata. A newer RPM, a missing requested RPM, or a missing layer inventory
+on either architecture triggers a build for both. Updates to the rest of the
+system arrive through new uCore base digests. The check fails the workflow if
+it cannot refresh the enabled repositories.
 
 Production publishing runs on the default branch outside pull requests. After
 both builds succeed, the workflow signs the multi-architecture index with Cosign
