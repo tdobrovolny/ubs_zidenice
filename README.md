@@ -1,11 +1,21 @@
 # Zidenice
 
-Zidenice is a custom bootable Fedora CoreOS image based on Universal Blue's
-[uCore](https://github.com/ublue-os/ucore) stable image
-(`ghcr.io/ublue-os/ucore:stable`). The project builds Linux x86-64 (`amd64`)
-and ARM64 (`arm64`, also called `aarch64`), including for AWS Graviton.
-Both architectures use `ghcr.io/tdobrovolny/ubs_zidenice:latest` on the
-[GitHub Container Registry](https://github.com/tdobrovolny/ubs_zidenice/pkgs/container/ubs_zidenice).
+Zidenice is a custom bootable Fedora CoreOS image available in two variants
+based on Universal Blue's [uCore](https://github.com/ublue-os/ucore). Both
+variants support Linux x86-64 (`amd64`) and ARM64 (`arm64`, also called
+`aarch64`), including AWS Graviton. They share the
+[`ghcr.io/tdobrovolny/ubs_zidenice` package](https://github.com/tdobrovolny/ubs_zidenice/pkgs/container/ubs_zidenice).
+
+| Variant | Upstream base | Update tag | Dated tags (UTC) |
+| --- | --- | --- | --- |
+| Zidenice | `ghcr.io/ublue-os/ucore:stable` | `latest` | `latest.YYYYMMDD`, `YYYYMMDD` |
+| Zidenice Minimal | `ghcr.io/ublue-os/ucore-minimal:stable` | `minimal` | `minimal.YYYYMMDD` |
+
+Existing deployments tracking `:latest` continue receiving the uCore variant.
+Choose `:minimal` explicitly to use the uCore Minimal base. Before switching
+an existing host, check whether it uses packages that uCore adds to the
+Minimal base, such as ZFS, Samba, or NFS tooling. See
+[Choosing an upstream image](https://projectucore.org/docs/images/).
 
 ## Image customizations
 
@@ -19,37 +29,42 @@ Both architectures use `ghcr.io/tdobrovolny/ubs_zidenice:latest` on the
   and `just build` also append the UTC build timestamp.
 - Runs `bootc container lint` as the final image build step.
 
-The base image is set in the [Containerfile](Containerfile). The RPMs to install
-and check for updates are listed in [build_files/packages.txt](build_files/packages.txt).
+The [Containerfile](Containerfile) defaults to uCore and accepts a
+`BASE_IMAGE` override. Both variants install and check the same custom
+RPMs listed in [build_files/packages.txt](build_files/packages.txt).
 
 ## Container image releases
 
 The [Build container image](.github/workflows/build.yml) workflow runs on pull
 requests targeting `main`, pushes to `main`, manual dispatches, and daily at
 05:08 UTC (`08 5 * * *`). README-only pushes are excluded. CI verifies the
-uCore index against the [upstream public key](.github/keys/ucore.pub) and builds
-from the verified platform digests on native amd64 and arm64 runners.
+index for each base against the [upstream public key](.github/keys/ucore.pub)
+and builds from the verified platform digests on native amd64 and arm64
+runners. Both variants use the same
+[build and release workflow](.github/workflows/build-image-variant.yml).
 
-On the first attempt of a scheduled run, CI compares both base digests with
-`:latest`. If they match, DNF checks the requested RPMs and the dependencies
-added or upgraded by the image build against refreshed repository metadata.
+On the first attempt of a scheduled run, CI compares both base digests for
+each variant with its update tag. If they match, DNF checks the requested RPMs
+and the dependencies added or upgraded by the image build against refreshed
+repository metadata.
 A newer RPM, a missing requested RPM, a missing layer inventory, or a
-changed base digest on either architecture triggers a build for both. If
-both architectures are current, the run skips the rebuild and publication.
+changed base digest on either architecture triggers a build for both.
+A missing published variant triggers its initial build. If both architectures
+are current for a variant, CI skips its rebuild and publication.
 A repository refresh error fails the check. Updates to the rest of the system
 arrive through new uCore base digests.
 
-Pull requests build and boot both architectures without publishing. Each
-architecture job has 45 minutes for the build and boot test, including RPM
-downloads. Merging requires lint and the combined build and boot check. For a
-publishing run on the default branch, CI signs a candidate index with Cosign
-using the `SIGNING_SECRET` repository secret and boots that exact digest in
-amd64 and arm64 QEMU guests. Each guest checks that the requested RPMs are
-installed.
+Pull requests build and boot both variants on both architectures without
+publishing. Each architecture job has 45 minutes for the build and boot test,
+including RPM downloads. Merging requires lint and the combined build and
+boot check. For a publishing run on the default branch, CI signs a candidate
+index with Cosign using the `SIGNING_SECRET` repository secret and boots that
+exact digest in amd64 and arm64 QEMU guests. Each guest checks that the
+requested RPMs are installed.
 After both tests pass, CI promotes the tested digest and verifies the digest
-and signature for each tag. Production tags are `latest`, `latest.YYYYMMDD`,
-and `YYYYMMDD`, with dates in UTC. The hosted arm64 test runs in QEMU. Use the
-[AWS Graviton smoke test](#aws-graviton) to validate deployment on EC2.
+and signature for each release tag listed above. The hosted arm64 test runs in
+QEMU. Use the [AWS Graviton smoke test](#aws-graviton) to validate deployment
+on EC2.
 
 ## Configure image signature verification
 
@@ -85,6 +100,10 @@ digest=$(skopeo inspect --format '{{.Digest}}' "docker://$repo:$tag") &&
   cosign verify --key cosign.pub "$image" >/dev/null &&
   printf '%s\n' "$image"
 ```
+
+The same trust policy applies to both variants. Set `tag=minimal` in the
+verification commands and use the `:minimal` update tag in the deployment
+commands below to opt into Minimal.
 
 See the [bootc signature policy documentation](https://bootc.dev/bootc/security.html#container-image-verification)
 and [uCore rebasing guide](https://projectucore.org/docs/rebasing/).
@@ -152,7 +171,7 @@ sudo rpm-ostree rebase \
 Reboot and confirm the booted deployment tracks the signed `:latest` reference.
 Use `sudo rpm-ostree upgrade` for subsequent updates on this installation path.
 
-To publish a build from `main` for Graviton smoke testing, dispatch the build
+To publish a uCore build from `main` for Graviton smoke testing, dispatch the build
 workflow with the test-tag option.
 
 ```sh
@@ -190,6 +209,10 @@ podman build \
   --build-arg "BUILD_TIMESTAMP=$(date -u +'%Y-%m-%dT%H:%M:%SZ')" \
   --tag localhost/ubs_zidenice:latest .
 ```
+
+Run `just build-minimal` to create `localhost/ubs_zidenice:minimal`. For a
+direct Podman build, add `--build-arg BASE_IMAGE=ghcr.io/ublue-os/ucore-minimal:stable`
+and use `--tag localhost/ubs_zidenice:minimal`.
 
 ## Lint and pre-commit checks
 
@@ -250,6 +273,11 @@ just build-raw
 just build-iso ghcr.io/tdobrovolny/ubs_zidenice latest
 ```
 
+To build a disk from the local Minimal image, run `just build-minimal` and
+pass `localhost/ubs_zidenice minimal` to `just build-qcow2` or
+`just build-raw`. For a published Minimal ISO, pass
+`ghcr.io/tdobrovolny/ubs_zidenice minimal` to `just build-iso`.
+
 | Format | Output |
 | --- | --- |
 | QCOW2 | `output/qcow2/disk.qcow2` |
@@ -262,13 +290,16 @@ filesystem size of both formats and verifies QCOW2 integrity.
 [disk_config/iso.toml](disk_config/iso.toml) configures an interactive
 Anaconda installer. The ISO embeds the bootc image passed to the builder.
 
-The [Build disk images](.github/workflows/build-disk.yml) workflow uses the
-published `:latest` image on an amd64 runner. It runs on manual dispatch and
+The [Build disk images](.github/workflows/build-disk.yml) workflow defaults
+to the published `:latest` image on an amd64 runner. Select `minimal` on
+manual dispatch to use `:minimal`. The workflow runs on manual dispatch and
 on pull requests that touch the disk build files listed in the workflow.
 Pull request runs also build and verify RAW.
 Manual runs upload `zidenice-qcow2` and `zidenice-anaconda-iso` as separate
-GitHub Actions artifacts by default. With S3 enabled and the `S3_*` secrets
-configured, manual runs upload the outputs to the configured bucket.
+GitHub Actions artifacts by default. Minimal runs use `zidenice-minimal-qcow2`
+and `zidenice-minimal-anaconda-iso`. With S3 enabled and the `S3_*` secrets
+configured, manual runs upload the outputs to the configured bucket. Minimal
+outputs go under the `minimal/` prefix.
 
 ## License
 
