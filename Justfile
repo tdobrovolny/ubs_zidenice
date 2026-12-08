@@ -72,29 +72,15 @@ sudoif command *args:
     }
     sudoif {{ command }} {{ args }}
 
-# This Justfile recipe builds a container image using Podman.
-#
-# Arguments:
-#   $target_image - The tag you want to apply to the image (default: $image_name).
-#   $tag - The tag for the image (default: $default_tag).
-#
-# The script constructs the version string using the tag and the current date.
-# If the git working directory is clean, it also includes the short SHA of the current HEAD.
-#
-# just build $target_image $tag
-#
-# Example usage:
-#   just build aurora lts
-#
-# This will build an image 'aurora:lts' with DX and GDX enabled.
-#
-
-# Build the image using the specified parameters
-build $target_image=image_name $tag=default_tag:
+# Build the uCore image, with an optional base image override
+build $target_image=image_name $tag=default_tag $base_image="":
     #!/usr/bin/env bash
 
     build_timestamp="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
     BUILD_ARGS=(--build-arg "BUILD_TIMESTAMP=${build_timestamp}")
+    if [[ -n "$base_image" ]]; then
+        BUILD_ARGS+=(--build-arg "BASE_IMAGE=$base_image")
+    fi
     if [[ -z "$(git status -s)" ]]; then
         BUILD_ARGS+=("--build-arg" "SHA_HEAD_SHORT=$(git rev-parse --short HEAD)")
     fi
@@ -104,6 +90,9 @@ build $target_image=image_name $tag=default_tag:
         --pull=newer \
         --tag "${target_image}:${tag}" \
         .
+
+# Build the uCore Minimal image
+build-minimal target_image=image_name tag="minimal": (build target_image tag "ghcr.io/ublue-os/ucore-minimal:stable")
 
 # Make the requested image available in rootful Podman storage.
 _rootful_load_image $target_image=image_name $tag=default_tag:

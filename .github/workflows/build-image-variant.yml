@@ -1,0 +1,457 @@
+---
+name: Build and release an image variant
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: Moving release tag for this variant
+        type: string
+        required: true
+      publish_graviton_test:
+        type: boolean
+        default: false
+    secrets:
+      SIGNING_SECRET:
+        required: false
+
+env:
+  IMAGE_DESC: "My Customized Universal Blue Image"
+  IMAGE_KEYWORDS: "bootc,ublue,universal-blue"
+  IMAGE_LOGO_URL: "https://avatars.githubusercontent.com/u/120078124?s=200&v=4"  # Put your own image here for a fancy profile on https://artifacthub.io/!
+  IMAGE_NAME: "${{ github.event.repository.name }}"  # output image name, usually same as repo name
+  IMAGE_REGISTRY: "ghcr.io/${{ github.repository_owner }}"  # do not edit
+  DEFAULT_TAG: ${{ inputs.tag }}
+  STAGING_PREFIX: ${{ inputs.tag == 'minimal' && 'minimal-' || '' }}
+  COSIGN_VERSION: 'v2.6.1'
+
+jobs:
+  check_upstream:
+    name: Verify upstream image
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      base_images: ${{ steps.upstream.outputs.images }}
+      timestamp: ${{ steps.upstream.outputs.timestamp }}
+      date: ${{ steps.upstream.outputs.date }}
+      published_images: ${{ steps.published.outputs.images }}
+      publish_tags: ${{ steps.release.outputs.tags }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v6
+        with:
+          persist-credentials: false
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6  # v4.1.2
+        with:
+          cosign-release: ${{ env.COSIGN_VERSION }}
+
+      - name: Resolve Linux amd64 and arm64 base images
+        id: upstream
+        shell: bash
+        run: |
+          upstream=$(sed -n 's/^ARG BASE_IMAGE=//p' Containerfile)
+          if [[ $DEFAULT_TAG == minimal ]]; then
+            upstream=ghcr.io/ublue-os/ucore-minimal:stable
+          fi
+          name=${upstream%@*}
+          # Strip the tag from the final component, preserving any registry port.
+          if [[ ${name##*/} == *:* ]]; then
+            name=${name%:*}
+          fi
+          if [[ $upstream == *@* ]]; then
+            upstream="$name@${upstream##*@}"
+          fi
+
+          manifest=$(mktemp)
+          trap 'rm -f -- "$manifest"' EXIT
+          skopeo inspect --retry-times 3 --raw "docker://$upstream" > "$manifest"
+          index_digest=$(skopeo manifest-digest "$manifest")
+          cosign verify --key .github/keys/ucore.pub "$name@$index_digest" > /dev/null
+          images=$(jq -ce --arg name "$name" '
+            . as $index |
+            reduce ["amd64", "arm64"][] as $arch ({};
+              .[$arch] = ([
+                $index.manifests[]? |
+                select(.platform.os == "linux" and .platform.architecture == $arch)
+              ][0].digest // error("Missing Linux " + $arch + " base image") |
+              {digest: ., image: ($name + "@" + .)}))
+          ' "$manifest")
+          timestamp=$(date -u +'%Y-%m-%dT%H:%M:%SZ')
+          {
+            echo "images=$images"
+            echo "timestamp=$timestamp"
+            echo "date=$(date -u -d "$timestamp" +%Y%m%d)"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Compare published base digests
+        id: published
+        if: github.event_name == 'schedule' && github.run_attempt == 1
+        shell: bash
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+          BASE_IMAGES: ${{ steps.upstream.outputs.images }}
+        run: |
+          printf '%s' "$GHCR_TOKEN" | skopeo login --username "$GITHUB_ACTOR" --password-stdin ghcr.io
+          image="${IMAGE_REGISTRY,,}/${IMAGE_NAME,,}"
+          errors=$(mktemp)
+          trap 'rm -f "$errors"' EXIT
+          if ! manifest=$(skopeo inspect --retry-times 3 --raw "docker://$image:$DEFAULT_TAG" 2>"$errors"); then
+            if grep -Eqi 'manifest unknown|name unknown' "$errors"; then
+              echo "No published image found. Building both architectures."
+              exit 0
+            fi
+            cat "$errors" >&2
+            exit 1
+          fi
+
+          published_images='{}'
+          for arch in amd64 arm64; do
+            digest=$(jq -r --arg arch "$arch" 'first(.manifests[]? |
+              select(.platform.os == "linux" and .platform.architecture == $arch)).digest // empty' <<< "$manifest")
+            if [[ -z "$digest" ]]; then
+              echo "Published image is missing Linux $arch. Building both architectures."
+              exit 0
+            fi
+            ref="$image@$digest"
+            config=$(skopeo inspect --override-os linux --override-arch "$arch" --retry-times 3 --config "docker://$ref")
+            published=$(jq -r '.config.Labels["org.opencontainers.image.base.digest"] // ""' <<< "$config")
+            upstream=$(jq -r --arg arch "$arch" '.[$arch].digest' <<< "$BASE_IMAGES")
+            if [[ "$published" != "$upstream" ]]; then
+              echo "The Linux $arch base digest changed. Building both architectures."
+              exit 0
+            fi
+            published_images=$(jq -c --arg arch "$arch" --arg ref "$ref" '.[$arch] = $ref' <<< "$published_images")
+          done
+          echo "Both upstream base digests are unchanged. Checking for RPM updates."
+          echo "images=$published_images" >> "$GITHUB_OUTPUT"
+
+      - name: Select publication tags
+        id: release
+        shell: bash
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          BUILD_DATE: ${{ steps.upstream.outputs.date }}
+          PUBLISH_GRAVITON_TEST: ${{ inputs.publish_graviton_test }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch &&
+                "$GITHUB_REF" == "refs/heads/$DEFAULT_BRANCH" && "$PUBLISH_GRAVITON_TEST" == true ]]; then
+            echo "tags=graviton-test-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT} graviton-test" >> "$GITHUB_OUTPUT"
+          elif [[ "$GITHUB_EVENT_NAME" != pull_request && "$GITHUB_REF" == "refs/heads/$DEFAULT_BRANCH" ]]; then
+            tags=("$DEFAULT_TAG.$BUILD_DATE")
+            if [[ "$DEFAULT_TAG" == latest ]]; then
+              tags+=("$BUILD_DATE")
+            fi
+            tags+=("$DEFAULT_TAG")
+            echo "tags=${tags[*]}" >> "$GITHUB_OUTPUT"
+          fi
+
+  check_rpms_amd64:
+    name: Check RPM versions on Linux amd64
+    needs: check_upstream
+    if: needs.check_upstream.outputs.published_images != ''
+    uses: ./.github/workflows/check-rpm-updates.yml
+    permissions:
+      contents: read
+      packages: read
+    with:
+      runner: ubuntu-24.04
+      image: ${{ fromJSON(needs.check_upstream.outputs.published_images || '{}').amd64 }}
+
+  check_rpms_arm64:
+    name: Check RPM versions on Linux arm64
+    needs: check_upstream
+    if: needs.check_upstream.outputs.published_images != ''
+    uses: ./.github/workflows/check-rpm-updates.yml
+    permissions:
+      contents: read
+      packages: read
+    with:
+      runner: ubuntu-24.04-arm
+      image: ${{ fromJSON(needs.check_upstream.outputs.published_images || '{}').arm64 }}
+
+  build_push:
+    name: Build Linux ${{ matrix.arch }}
+    needs: [check_upstream, check_rpms_amd64, check_rpms_arm64]
+    if: >-
+      ${{ !cancelled() && needs.check_upstream.result == 'success' &&
+          (needs.check_upstream.outputs.published_images == '' ||
+           (needs.check_rpms_amd64.result == 'success' && needs.check_rpms_arm64.result == 'success' &&
+            (needs.check_rpms_amd64.outputs.updates_available == 'true' ||
+             needs.check_rpms_arm64.outputs.updates_available == 'true'))) }}
+    runs-on: ${{ matrix.runner }}
+    # Allow for slow RPM mirrors and the pull request boot test in the same job.
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Prepare environment
+        run: |
+          # Lowercase the image uri
+          {
+            echo "IMAGE_REGISTRY=${IMAGE_REGISTRY,,}"
+            echo "IMAGE_NAME=${IMAGE_NAME,,}"
+          } >> "$GITHUB_ENV"
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v6
+        with:
+          persist-credentials: false
+
+      - name: Maximize build space
+        uses: ublue-os/remove-unwanted-software@695eb75bc387dbcd9685a8e72d23439d8686cba6
+
+      # Image metadata for https://artifacthub.io/ - This is optional but is highly recommended so we all can get a index of all the custom images
+      # The metadata by itself is not going to do anything, you choose if you want your image to be on ArtifactHub or not.
+      - name: Image Metadata
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302  # v6.2.0
+        id: metadata
+        with:
+          tags: type=raw,value=${{ env.STAGING_PREFIX }}build-${{ github.run_id }}-${{ matrix.arch }}
+          labels: |
+            io.artifacthub.package.readme-url=https://raw.githubusercontent.com/${{ github.repository_owner }}/${{ env.IMAGE_NAME }}/${{ github.sha }}/README.md
+            org.opencontainers.image.created=${{ needs.check_upstream.outputs.timestamp }}
+            org.opencontainers.image.base.digest=${{ fromJSON(needs.check_upstream.outputs.base_images)[matrix.arch].digest }}
+            org.opencontainers.image.description=${{ env.IMAGE_DESC }}
+            org.opencontainers.image.documentation=https://raw.githubusercontent.com/${{ github.repository_owner }}/${{ env.IMAGE_NAME }}/${{ github.sha }}/README.md
+            org.opencontainers.image.source=https://github.com/${{ github.repository_owner }}/${{ env.IMAGE_NAME }}/blob/${{ github.sha }}/Containerfile
+            org.opencontainers.image.title=${{ env.IMAGE_NAME }}
+            org.opencontainers.image.url=https://github.com/${{ github.repository_owner }}/${{ env.IMAGE_NAME }}/tree/${{ github.sha }}
+            org.opencontainers.image.vendor=${{ github.repository_owner }}
+            org.opencontainers.image.version=${{ env.DEFAULT_TAG }}.${{ needs.check_upstream.outputs.date }}
+            io.artifacthub.package.deprecated=false
+            io.artifacthub.package.keywords=${{ env.IMAGE_KEYWORDS }}
+            io.artifacthub.package.license=Apache-2.0
+            io.artifacthub.package.logo-url=${{ env.IMAGE_LOGO_URL }}
+            io.artifacthub.package.prerelease=false
+            containers.bootc=1
+          sep-tags: " "
+          sep-annotations: " "
+
+      - name: Build Image
+        uses: redhat-actions/buildah-build@27e5954dfd56a621f706827f2de689dc955e8711  # v3.0.1
+        with:
+          containerfiles: |
+            ./Containerfile
+          image: ${{ env.IMAGE_NAME }}
+          tags: ${{ steps.metadata.outputs.tags }}
+          labels: ${{ steps.metadata.outputs.labels }}
+          build-args: |
+            BASE_IMAGE=${{ fromJSON(needs.check_upstream.outputs.base_images)[matrix.arch].image }}
+            BUILD_TIMESTAMP=${{ needs.check_upstream.outputs.timestamp }}
+          oci: false
+
+      - name: Boot the pull request image
+        if: github.event_name == 'pull_request'
+        env:
+          LOCAL_IMAGE: localhost/${{ env.IMAGE_NAME }}:${{ env.STAGING_PREFIX }}build-${{ github.run_id }}-${{ matrix.arch }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          podman save "$LOCAL_IMAGE" | sudo podman load
+          bash scripts/smoke-bootc.sh "$LOCAL_IMAGE" "$ARCH"
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
+        if: needs.check_upstream.outputs.publish_tags != ''
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push To GHCR
+        uses: redhat-actions/push-to-registry@94ade333c38ecc0e60e94785125d9a52ca423b37  # v3.0.0
+        if: needs.check_upstream.outputs.publish_tags != ''
+        with:
+          registry: ${{ env.IMAGE_REGISTRY }}
+          image: ${{ env.IMAGE_NAME }}
+          tags: ${{ steps.metadata.outputs.tags }}
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+  pr_result:
+    name: Require build and boot on both architectures
+    needs: [check_upstream, build_push]
+    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+    runs-on: ubuntu-24.04
+    permissions: {}
+    steps:
+      - name: Check both job results
+        env:
+          UPSTREAM_RESULT: ${{ needs.check_upstream.result }}
+          BUILD_RESULT: ${{ needs.build_push.result }}
+        run: test "$UPSTREAM_RESULT" = success && test "$BUILD_RESULT" = success
+
+  candidate:
+    name: Sign release candidate
+    needs: [check_upstream, build_push]
+    if: >-
+      ${{ !cancelled() && needs.check_upstream.result == 'success' &&
+          needs.build_push.result == 'success' && needs.check_upstream.outputs.publish_tags != '' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.sign.outputs.image }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+        with:
+          persist-credentials: false
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6  # v4.1.2
+        with:
+          cosign-release: ${{ env.COSIGN_VERSION }}
+
+      - name: Publish and sign candidate index
+        id: sign
+        shell: bash
+        env:
+          COSIGN_PRIVATE_KEY: ${{ secrets.SIGNING_SECRET }}
+        run: |
+          image="${IMAGE_REGISTRY,,}/${IMAGE_NAME,,}"
+          index_tag="${STAGING_PREFIX}candidate-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          digest_file=$(mktemp)
+          trap 'rm -f "$digest_file"' EXIT
+
+          podman manifest create localhost/zidenice-index
+          for arch in amd64 arm64; do
+            ref="docker://$image:${STAGING_PREFIX}build-${GITHUB_RUN_ID}-$arch"
+            config=$(skopeo inspect --override-os linux --override-arch "$arch" --retry-times 3 --config "$ref")
+            jq -e --arg arch "$arch" --arg revision "$GITHUB_SHA" '
+              .os == "linux" and .architecture == $arch and
+              .config.Labels["org.opencontainers.image.revision"] == $revision
+            ' <<< "$config" > /dev/null
+            podman manifest add --os linux --arch "$arch" localhost/zidenice-index "$ref"
+          done
+          podman manifest push --all --digestfile "$digest_file" localhost/zidenice-index "docker://$image:$index_tag"
+          index="$image@$(cat "$digest_file")"
+          cosign sign -y --key env://COSIGN_PRIVATE_KEY "$index"
+          cosign verify --key cosign.pub "$index" > /dev/null
+          echo "image=$index" >> "$GITHUB_OUTPUT"
+
+  boot_candidate:
+    name: Boot candidate on Linux ${{ matrix.arch }}
+    needs: candidate
+    if: ${{ !cancelled() && needs.candidate.result == 'success' }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+        with:
+          persist-credentials: false
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6  # v4.1.2
+        with:
+          cosign-release: ${{ env.COSIGN_VERSION }}
+
+      - name: Verify and boot the signed candidate
+        env:
+          IMAGE: ${{ needs.candidate.outputs.image }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          cosign verify --key cosign.pub "$IMAGE" > /dev/null
+          sudo podman pull "$IMAGE"
+          bash scripts/smoke-bootc.sh "$IMAGE" "$ARCH"
+
+  publish:
+    name: Promote tested image
+    needs: [check_upstream, candidate, boot_candidate]
+    if: >-
+      ${{ !cancelled() && needs.check_upstream.result == 'success' &&
+          needs.candidate.result == 'success' && needs.boot_candidate.result == 'success' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+        with:
+          persist-credentials: false
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6  # v4.1.2
+        with:
+          cosign-release: ${{ env.COSIGN_VERSION }}
+
+      - name: Promote and verify tags
+        shell: bash
+        env:
+          index: ${{ needs.candidate.outputs.image }}
+          PUBLISH_TAGS: ${{ needs.check_upstream.outputs.publish_tags }}
+        run: |
+          image=${index%@*}
+          expected=${index##*@}
+          manifest=$(mktemp)
+          trap 'rm -f -- "$manifest"' EXIT
+          read -r -a tags <<< "$PUBLISH_TAGS"
+          for tag in "${tags[@]}"; do
+            skopeo copy --all --preserve-digests --retry-times 3 "docker://$index" "docker://$image:$tag"
+            skopeo inspect --raw --retry-times 3 "docker://$image:$tag" > "$manifest"
+            test "$(skopeo manifest-digest "$manifest")" = "$expected"
+            cosign verify --key cosign.pub "$image:$tag" |
+              jq -e --arg digest "$expected" 'any(.[]; .critical.image["docker-manifest-digest"] == $digest)' > /dev/null
+          done
+
+          {
+            printf '### Published image\n\n'
+            printf -- "- \`%s\`\n" "$index" "${tags[@]/#/$image:}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  release_result:
+    name: Require promotion after a release build
+    needs: [check_upstream, build_push, publish]
+    if: >-
+      ${{ !cancelled() && needs.check_upstream.result == 'success' &&
+          needs.build_push.result == 'success' && needs.check_upstream.outputs.publish_tags != '' }}
+    runs-on: ubuntu-24.04
+    permissions: {}
+    steps:
+      - name: Require successful promotion
+        env:
+          PUBLISH_RESULT: ${{ needs.publish.result }}
+        run: test "$PUBLISH_RESULT" = success
