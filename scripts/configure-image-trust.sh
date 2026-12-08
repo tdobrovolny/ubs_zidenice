@@ -1,14 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if (( $# > 1 )); then
-    printf 'Usage: %s [containers-config-directory]\n' "${0##*/}" >&2
+if (( $# > 2 )); then
+    printf 'Usage: %s [containers-config-directory [image-repository]]\n' "${0##*/}" >&2
     exit 2
 fi
 
 script_dir=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 config_dir=${1:-/etc/containers}
-repository=ghcr.io/tdobrovolny/ubs_zidenice
+repository=${2:-ghcr.io/tdobrovolny/ubs_zidenice}
+if [[ ! $repository =~ ^[a-z0-9][a-z0-9.-]*(:[0-9]+)?(/[a-z0-9]+([._-]+[a-z0-9]+)*)+$ ]]; then
+    printf 'Expected a registry and repository without a tag or digest: %s\n' "$repository" >&2
+    exit 2
+fi
 policy="$config_dir/policy.json"
 backup="$config_dir/policy.json.before-zidenice"
 registries_dir="$config_dir/registries.d"
@@ -18,13 +22,13 @@ if [[ ! -f "$policy" ]]; then
     printf 'Existing container policy not found: %s\n' "$policy" >&2
     exit 1
 fi
-if [[ -e "$registry_config" ]] && ! cmp -s -- "$registry_config" "$script_dir/zidenice-signatures.yaml"; then
+staging=$(mktemp -d -- "$config_dir/.zidenice-trust.XXXXXXXX")
+trap 'rm -rf -- "$staging"' EXIT
+printf 'docker:\n  %s:\n    use-sigstore-attachments: true\n' "$repository" > "$staging/zidenice-signatures.yaml"
+if [[ -e "$registry_config" ]] && ! cmp -s -- "$registry_config" "$staging/zidenice-signatures.yaml"; then
     printf 'Review the existing registry configuration before continuing: %s\n' "$registry_config" >&2
     exit 1
 fi
-
-staging=$(mktemp -d -- "$config_dir/.zidenice-trust.XXXXXXXX")
-trap 'rm -rf -- "$staging"' EXIT
 
 # Preserve explicit transport rules and any existing restrictive default.
 # A permissive global default is incompatible with bootc's enforced mode.
@@ -51,7 +55,7 @@ if ! cmp -s -- "$policy" "$staging/policy.json" && [[ ! -e "$backup" ]]; then
 fi
 
 mkdir -p -- "$registries_dir"
-install -m 0644 -- "$script_dir/zidenice-signatures.yaml" "$staging/zidenice-signatures.yaml"
+chmod 0644 -- "$staging/zidenice-signatures.yaml"
 mv -fT -- "$staging/zidenice-signatures.yaml" "$registry_config"
 mv -fT -- "$staging/policy.json" "$policy"
 
