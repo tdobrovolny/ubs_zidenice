@@ -36,7 +36,6 @@ on:
 env:
   IMAGE_NAME: ${{ github.event.repository.name }} # output of build.yml, keep in sync
   IMAGE_REGISTRY: "ghcr.io/${{ github.repository_owner }}"  # do not edit
-  DEFAULT_TAG: ${{ inputs.variant == 'minimal' && 'minimal' || 'latest' }}
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref || github.run_id }}
@@ -44,12 +43,15 @@ concurrency:
 
 jobs:
   build:
-    name: Build disk images
+    name: Build disk images (${{ matrix.tag }}, ${{ matrix.disk-type }})
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
+        tag: ${{ fromJSON(github.event_name == 'pull_request' && '["latest", "minimal"]' || (inputs.variant == 'minimal' && '["minimal"]' || '["latest"]')) }}
         disk-type: ${{ fromJSON(github.event_name == 'pull_request' && '["qcow2", "raw", "anaconda-iso"]' || '["qcow2", "anaconda-iso"]') }}
+    env:
+      DEFAULT_TAG: ${{ matrix.tag }}
     permissions:
       contents: read
       packages: read
@@ -132,7 +134,7 @@ jobs:
         if: inputs.upload-to-s3 != true && github.event_name != 'pull_request'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: zidenice-${{ inputs.variant == 'minimal' && 'minimal-' || '' }}${{ matrix.disk-type }}
+          name: zidenice-${{ matrix.tag == 'minimal' && 'minimal-' || '' }}${{ matrix.disk-type }}
           path: output
           if-no-files-found: error
           retention-days: 0

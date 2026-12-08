@@ -57,10 +57,11 @@ arrive through new uCore base digests.
 Pull requests build and boot both variants on both architectures without
 publishing. Each architecture job has 45 minutes for the build and boot test,
 including RPM downloads. Merging requires lint and the combined build and
-boot check. For a publishing run on the default branch, CI signs a candidate
-index with Cosign using the `SIGNING_SECRET` repository secret and boots that
-exact digest in amd64 and arm64 QEMU guests. Each guest checks that the
-requested RPMs are installed.
+boot check. For a publishing run on the default branch, CI signs the
+candidate index and its platform manifests with Cosign using the
+`SIGNING_SECRET` repository secret. Each runner pulls the candidate by
+digest with the same trust policy used on deployed hosts, then boots it in
+QEMU and checks the requested RPMs.
 After both tests pass, CI promotes the tested digest and verifies the digest
 and signature for each release tag listed above. The hosted arm64 test runs in
 QEMU. Use the [AWS Graviton smoke test](#aws-graviton) to validate deployment
@@ -77,7 +78,8 @@ sudo bash scripts/configure-image-trust.sh
 ```
 
 The script enables Sigstore signature discovery for the Zidenice repository and
-requires signatures from its key. It preserves other explicit policy rules and
+requires signatures from its key. The rule covers both variants and applies
+to tags and digest references. It preserves other explicit policy rules and
 backs up the original policy to `/etc/containers/policy.json.before-zidenice`
 when it first changes it. The script removes any `insecureAcceptAnything`
 entries from the global default and sets it to `reject` if no other entries
@@ -86,6 +88,9 @@ policy rule. Review those rules before applying the change on a host that
 runs other containers.
 If you already configure this exact repository in `/etc/containers/registries.d/`,
 consolidate its settings to avoid duplicate repository entries.
+When using your own signed build, pass the config directory and your
+registry repository without a tag or digest as arguments. The script uses
+the public key in `cosign.pub` next to this README.
 
 Resolve the tag to an immutable digest and verify that digest from the repository
 root. You can run Skopeo and Cosign on a separate workstation and copy the
@@ -94,16 +99,16 @@ printed reference exactly as shown for your first deployment.
 
 ```sh
 repo=ghcr.io/tdobrovolny/ubs_zidenice
-tag=latest
-digest=$(skopeo inspect --format '{{.Digest}}' "docker://$repo:$tag") &&
-  image="$repo@$digest" &&
-  cosign verify --key cosign.pub "$image" >/dev/null &&
-  printf '%s\n' "$image"
+tag=latest  # Use minimal for Zidenice Minimal.
+(
+  manifest=$(mktemp) || exit 1
+  trap 'rm -f -- "$manifest"' EXIT
+  skopeo inspect --raw "docker://$repo:$tag" > "$manifest" &&
+  digest=$(skopeo manifest-digest "$manifest") &&
+  cosign verify --key cosign.pub "$repo@$digest" >/dev/null &&
+  printf '%s\n' "$repo@$digest"
+)
 ```
-
-The same trust policy applies to both variants. Set `tag=minimal` in the
-verification commands and use the `:minimal` update tag in the deployment
-commands below to opt into Minimal.
 
 See the [bootc signature policy documentation](https://bootc.dev/bootc/security.html#container-image-verification)
 and [uCore rebasing guide](https://projectucore.org/docs/rebasing/).
@@ -120,15 +125,16 @@ sudo bootc switch --enforce-container-sigpolicy "$image" &&
 
 Reboot once the staged deployment appears. Run `sudo bootc status` to confirm
 the booted deployment. Then opt in to updates by switching to the signed
-release tag under the same policy.
+release tag under the same policy. Set `tag` to the same variant you verified.
 
 ```sh
+tag=latest  # Use minimal for Zidenice Minimal.
 sudo bootc switch --enforce-container-sigpolicy \
-  ghcr.io/tdobrovolny/ubs_zidenice:latest &&
+  "ghcr.io/tdobrovolny/ubs_zidenice:$tag" &&
   sudo bootc status
 ```
 
-Reboot into the staged deployment and confirm that it tracks `:latest`. Use
+Reboot into the staged deployment and confirm that it tracks the chosen tag. Use
 `sudo bootc upgrade` for subsequent updates. See the
 [bootc upgrade and rollback guide](https://bootc.dev/bootc/upgrades.html).
 
@@ -159,31 +165,35 @@ sudo rpm-ostree rebase "ostree-image-signed:docker://$image" &&
 ```
 
 Reboot after the rebase succeeds and confirm the booted image with
-`sudo rpm-ostree status`. Then rebase to the signed release tag to track
-production updates.
+`sudo rpm-ostree status`. Then rebase to the same variant's signed release tag
+to track production updates.
 
 ```sh
+tag=latest  # Use minimal for Zidenice Minimal.
 sudo rpm-ostree rebase \
-  ostree-image-signed:docker://ghcr.io/tdobrovolny/ubs_zidenice:latest &&
+  "ostree-image-signed:docker://ghcr.io/tdobrovolny/ubs_zidenice:$tag" &&
   sudo rpm-ostree status
 ```
 
-Reboot and confirm the booted deployment tracks the signed `:latest` reference.
+Reboot and confirm the booted deployment tracks the chosen signed tag.
 Use `sudo rpm-ostree upgrade` for subsequent updates on this installation path.
 
-To publish a uCore build from `main` for Graviton smoke testing, dispatch the build
-workflow with the test-tag option.
+To publish a build from `main` for Graviton smoke testing, dispatch the build
+workflow with the test-tag option. The default test variant is uCore.
 
 ```sh
 gh workflow run build.yml --ref main -f publish_graviton_test=true
+gh workflow run build.yml --ref main -f publish_graviton_test=true \
+  -f graviton_test_variant=minimal
 ```
 
 The workflow summary lists the digest and the run-specific
-`graviton-test-<run-id>-<attempt>` tag. Set `tag` to that run-specific tag
-when resolving and verifying the digest, then rebase to the verified digest.
-Keep that deployment pinned during the smoke test by skipping the rebase to
-`:latest`. The moving tag `ghcr.io/tdobrovolny/ubs_zidenice:graviton-test` follows
-the most recent successful test build.
+`graviton-test-<run-id>-<attempt>` or
+`minimal-graviton-test-<run-id>-<attempt>` tag. Set `tag` to that run-specific
+tag when resolving and verifying the digest, then rebase to the verified
+digest. Keep that deployment pinned during the smoke test. The moving tags
+`:graviton-test` and `:minimal-graviton-test` follow the most recent successful
+test build for each variant.
 
 For repeatable launches from your own private AMI, AWS can create an image
 from an EC2 instance after you verify that Zidenice boots. Use a dedicated
@@ -193,15 +203,17 @@ See [Create an EBS-backed AMI](https://docs.aws.amazon.com/AWSEC2/latest/UserGui
 ## Build locally
 
 From the repository root on an x86-64 or ARM64 Linux host with Podman and
-`just`, run the local build. Podman pulls the base image named in the
-Containerfile. Upstream signature verification is part of the CI workflow.
+`just`, run the build for the variant you need. Upstream signature
+verification is part of the CI workflow.
 
 ```sh
-just build
+just build          # localhost/ubs_zidenice:latest
+just build-minimal  # localhost/ubs_zidenice:minimal
 ```
 
-This creates `localhost/ubs_zidenice:latest`. To build with Podman directly,
-pass the timestamp explicitly.
+The `build` recipe uses the Minimal base when the target tag is `minimal`,
+including when selected with `DEFAULT_TAG=minimal`. To build with Podman
+directly, pass the timestamp explicitly.
 
 ```sh
 podman build \
@@ -210,8 +222,8 @@ podman build \
   --tag localhost/ubs_zidenice:latest .
 ```
 
-Run `just build-minimal` to create `localhost/ubs_zidenice:minimal`. For a
-direct Podman build, add `--build-arg BASE_IMAGE=ghcr.io/ublue-os/ucore-minimal:stable`
+For a direct Minimal build, add
+`--build-arg BASE_IMAGE=ghcr.io/ublue-os/ucore-minimal:stable`
 and use `--tag localhost/ubs_zidenice:minimal`.
 
 ## Lint and pre-commit checks
@@ -273,16 +285,25 @@ just build-raw
 just build-iso ghcr.io/tdobrovolny/ubs_zidenice latest
 ```
 
-To build a disk from the local Minimal image, run `just build-minimal` and
-pass `localhost/ubs_zidenice minimal` to `just build-qcow2` or
-`just build-raw`. For a published Minimal ISO, pass
-`ghcr.io/tdobrovolny/ubs_zidenice minimal` to `just build-iso`.
+For Minimal, run `just build-minimal` and use the `minimal` tag explicitly.
 
-| Format | Output |
-| --- | --- |
-| QCOW2 | `output/qcow2/disk.qcow2` |
-| RAW | `output/image/disk.raw` |
-| Anaconda ISO | `output/bootiso/install.iso` |
+```sh
+just build-qcow2 localhost/ubs_zidenice minimal
+just build-raw localhost/ubs_zidenice minimal
+just build-iso ghcr.io/tdobrovolny/ubs_zidenice minimal
+```
+
+| Format | `latest` output | `minimal` output |
+| --- | --- | --- |
+| QCOW2 | `output/qcow2/disk.qcow2` | `output/minimal/qcow2/disk.qcow2` |
+| RAW | `output/image/disk.raw` | `output/minimal/image/disk.raw` |
+| Anaconda ISO | `output/bootiso/install.iso` | `output/minimal/bootiso/install.iso` |
+
+The `rebuild-qcow2` and `rebuild-raw` recipes also accept the local image and
+tag and rebuild the selected container first. Build the ISO from GHCR when
+installing hosts that should use the registry for updates. To run the local
+Minimal QCOW2, use `just run-vm-qcow2 localhost/ubs_zidenice minimal` or
+`just spawn-vm 0 qcow2 6G localhost/ubs_zidenice minimal`.
 
 QCOW2 and RAW use [disk_config/disk.toml](disk_config/disk.toml) with a Btrfs
 root subvolume on a partition of at least 10 GiB. CI checks the actual Btrfs
@@ -294,7 +315,8 @@ The [Build disk images](.github/workflows/build-disk.yml) workflow defaults
 to the published `:latest` image on an amd64 runner. Select `minimal` on
 manual dispatch to use `:minimal`. The workflow runs on manual dispatch and
 on pull requests that touch the disk build files listed in the workflow.
-Pull request runs also build and verify RAW.
+Pull request runs test the published tags for both variants and also build
+and verify RAW.
 Manual runs upload `zidenice-qcow2` and `zidenice-anaconda-iso` as separate
 GitHub Actions artifacts by default. Minimal runs use `zidenice-minimal-qcow2`
 and `zidenice-minimal-anaconda-iso`. With S3 enabled and the `S3_*` secrets

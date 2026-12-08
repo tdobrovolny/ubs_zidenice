@@ -1,5 +1,6 @@
 export image_name := env("IMAGE_NAME", "ubs_zidenice")
 export default_tag := env("DEFAULT_TAG", "latest")
+minimal_base := "ghcr.io/ublue-os/ucore-minimal:stable"
 
 alias build-vm := build-qcow2
 alias rebuild-vm := rebuild-qcow2
@@ -72,12 +73,15 @@ sudoif command *args:
     }
     sudoif {{ command }} {{ args }}
 
-# Build the uCore image, with an optional base image override
+# Build the selected image, with an optional base image override
 build $target_image=image_name $tag=default_tag $base_image="":
     #!/usr/bin/env bash
 
     build_timestamp="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
     BUILD_ARGS=(--build-arg "BUILD_TIMESTAMP=${build_timestamp}")
+    if [[ -z "$base_image" && "$tag" == minimal ]]; then
+        base_image="{{ minimal_base }}"
+    fi
     if [[ -n "$base_image" ]]; then
         BUILD_ARGS+=(--build-arg "BASE_IMAGE=$base_image")
     fi
@@ -92,7 +96,7 @@ build $target_image=image_name $tag=default_tag $base_image="":
         .
 
 # Build the uCore Minimal image
-build-minimal target_image=image_name tag="minimal": (build target_image tag "ghcr.io/ublue-os/ucore-minimal:stable")
+build-minimal target_image=image_name tag="minimal": (build target_image tag minimal_base)
 
 # Make the requested image available in rootful Podman storage.
 _rootful_load_image $target_image=image_name $tag=default_tag:
@@ -111,18 +115,36 @@ _rootful_load_image $target_image=image_name $tag=default_tag:
 
 # Build a QCOW2 virtual machine image
 [group('Build Virtal Machine Image')]
-build-qcow2 $target_image=("localhost/" + image_name) $tag=default_tag: (_rootful_load_image target_image tag)
-    bash scripts/build-disk.sh qcow2 "${target_image}:${tag}" output/qcow2
+build-qcow2 target_image=("localhost/" + image_name) tag=default_tag: (_build-disk target_image tag "qcow2")
 
 # Build a RAW virtual machine image
 [group('Build Virtal Machine Image')]
-build-raw $target_image=("localhost/" + image_name) $tag=default_tag: (_rootful_load_image target_image tag)
-    bash scripts/build-disk.sh raw "${target_image}:${tag}" output/image
+build-raw target_image=("localhost/" + image_name) tag=default_tag: (_build-disk target_image tag "raw")
 
 # Build an ISO virtual machine image
 [group('Build Virtal Machine Image')]
-build-iso $target_image=("localhost/" + image_name) $tag=default_tag: (_rootful_load_image target_image tag)
-    bash scripts/build-disk.sh anaconda-iso "${target_image}:${tag}" output
+build-iso target_image=("localhost/" + image_name) tag=default_tag: (_build-disk target_image tag "iso")
+
+_disk-path tag $type:
+    #!/usr/bin/env bash
+    root="{{ if tag == 'minimal' { 'output/minimal' } else { 'output' } }}"
+    case "$type" in
+        qcow2) printf '%s/qcow2/disk.qcow2\n' "$root" ;;
+        raw) printf '%s/image/disk.raw\n' "$root" ;;
+        iso) printf '%s/bootiso/install.iso\n' "$root" ;;
+        *) echo "Expected disk type qcow2, raw, or iso." >&2; exit 2 ;;
+    esac
+
+_build-disk $target_image $tag $type: (_rootful_load_image target_image tag)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    image_file=$(just _disk-path "$tag" "$type")
+    output=$(dirname -- "$image_file")
+    if [[ "$type" == iso ]]; then
+        type=anaconda-iso
+        output=$(dirname -- "$output")
+    fi
+    bash scripts/build-disk.sh "$type" "$target_image:$tag" "$output"
 
 # Rebuild a QCOW2 virtual machine image
 [group('Build Virtal Machine Image')]
@@ -137,17 +159,11 @@ rebuild-raw $target_image=("localhost/" + image_name) $tag=default_tag: (build t
 rebuild-iso $target_image=("localhost/" + image_name) $tag=default_tag: (build target_image tag) && (build-iso target_image tag)
 
 # Run a virtual machine with the specified image type and configuration
-_run-vm $target_image $tag $type $config:
+_run-vm $target_image $tag $type:
     #!/usr/bin/bash
     set -eoux pipefail
 
-    # Determine the image file based on the type
-    image_file="output/${type}/disk.${type}"
-    if [[ $type == iso ]]; then
-        image_file="output/bootiso/install.iso"
-    elif [[ $type == raw ]]; then
-        image_file="output/image/disk.raw"
-    fi
+    image_file=$(just _disk-path "$tag" "$type")
 
     # Build the image if it does not exist
     if [[ ! -f "${image_file}" ]]; then
@@ -182,33 +198,36 @@ _run-vm $target_image $tag $type $config:
 
 # Run a virtual machine from a QCOW2 image
 [group('Run Virtal Machine')]
-run-vm-qcow2 $target_image=("localhost/" + image_name) $tag=default_tag: && (_run-vm target_image tag "qcow2" "disk_config/disk.toml")
+run-vm-qcow2 $target_image=("localhost/" + image_name) $tag=default_tag: && (_run-vm target_image tag "qcow2")
 
 # Run a virtual machine from a RAW image
 [group('Run Virtal Machine')]
-run-vm-raw $target_image=("localhost/" + image_name) $tag=default_tag: && (_run-vm target_image tag "raw" "disk_config/disk.toml")
+run-vm-raw $target_image=("localhost/" + image_name) $tag=default_tag: && (_run-vm target_image tag "raw")
 
 # Run a virtual machine from an ISO
 [group('Run Virtal Machine')]
-run-vm-iso $target_image=("localhost/" + image_name) $tag=default_tag: && (_run-vm target_image tag "iso" "disk_config/iso.toml")
+run-vm-iso $target_image=("localhost/" + image_name) $tag=default_tag: && (_run-vm target_image tag "iso")
 
 # Run a virtual machine using systemd-vmspawn
 [group('Run Virtal Machine')]
-spawn-vm rebuild="0" type="qcow2" ram="6G":
+spawn-vm $rebuild="0" $type="qcow2" $ram="6G" $target_image=("localhost/" + image_name) $tag=default_tag:
     #!/usr/bin/env bash
 
     set -euo pipefail
 
-    [ "{{ rebuild }}" -eq 1 ] && echo "Rebuilding the ISO" && just build-vm {{ rebuild }} {{ type }}
+    image_file=$(just _disk-path "$tag" "$type")
+    if [[ "$rebuild" == 1 ]]; then
+        just "build-$type" "$target_image" "$tag"
+    fi
 
     systemd-vmspawn \
       -M "bootc-image" \
       --console=gui \
       --cpus=2 \
-      --ram=$(echo {{ ram }}| /usr/bin/numfmt --from=iec) \
+      --ram="$(/usr/bin/numfmt --from=iec "$ram")" \
       --network-user-mode \
       --vsock=false --pass-ssh-key=false \
-      -i ./output/**/*.{{ type }}
+      -i "$image_file"
 
 # Runs shell check on all Bash scripts
 lint:

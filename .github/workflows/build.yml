@@ -17,6 +17,13 @@ on:
         description: Publish Graviton test tags instead of release tags
         type: boolean
         default: false
+      graviton_test_variant:
+        description: Variant to build when publishing Graviton test tags
+        type: choice
+        default: latest
+        options:
+          - latest
+          - minimal
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref || github.run_id }}
@@ -28,7 +35,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tag: ${{ fromJSON(inputs.publish_graviton_test && '["latest"]' || '["latest", "minimal"]') }}
+        tag: ${{ fromJSON(inputs.publish_graviton_test && (inputs.graviton_test_variant == 'minimal' && '["minimal"]' || '["latest"]') || '["latest", "minimal"]') }}
     uses: ./.github/workflows/build-image-variant.yml
     permissions:
       contents: read

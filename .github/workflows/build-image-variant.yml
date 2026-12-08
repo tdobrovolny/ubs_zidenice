@@ -140,7 +140,8 @@ jobs:
         run: |
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch &&
                 "$GITHUB_REF" == "refs/heads/$DEFAULT_BRANCH" && "$PUBLISH_GRAVITON_TEST" == true ]]; then
-            echo "tags=graviton-test-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT} graviton-test" >> "$GITHUB_OUTPUT"
+            test_tag="${STAGING_PREFIX}graviton-test"
+            echo "tags=$test_tag-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT} $test_tag" >> "$GITHUB_OUTPUT"
           elif [[ "$GITHUB_EVENT_NAME" != pull_request && "$GITHUB_REF" == "refs/heads/$DEFAULT_BRANCH" ]]; then
             tags=("$DEFAULT_TAG.$BUILD_DATE")
             if [[ "$DEFAULT_TAG" == latest ]]; then
@@ -326,7 +327,7 @@ jobs:
         with:
           cosign-release: ${{ env.COSIGN_VERSION }}
 
-      - name: Publish and sign candidate index
+      - name: Publish and sign candidate index and platform manifests
         id: sign
         shell: bash
         env:
@@ -349,7 +350,7 @@ jobs:
           done
           podman manifest push --all --digestfile "$digest_file" localhost/zidenice-index "docker://$image:$index_tag"
           index="$image@$(cat "$digest_file")"
-          cosign sign -y --key env://COSIGN_PRIVATE_KEY "$index"
+          cosign sign -y --recursive --key env://COSIGN_PRIVATE_KEY "$index"
           cosign verify --key cosign.pub "$index" > /dev/null
           echo "image=$index" >> "$GITHUB_OUTPUT"
 
@@ -387,6 +388,7 @@ jobs:
           ARCH: ${{ matrix.arch }}
         run: |
           cosign verify --key cosign.pub "$IMAGE" > /dev/null
+          sudo bash scripts/configure-image-trust.sh /etc/containers "${IMAGE%@*}"
           sudo podman pull "$IMAGE"
           bash scripts/smoke-bootc.sh "$IMAGE" "$ARCH"
 
