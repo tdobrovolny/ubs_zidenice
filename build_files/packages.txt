@@ -5,3 +5,6 @@ iotop
 mc
 ncdu
 ceph-common
+ripgrep
+fd-find
+fzf

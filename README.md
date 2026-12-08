@@ -11,7 +11,8 @@ Both architectures use `ghcr.io/tdobrovolny/ubs_zidenice:latest` on the
 
 - Installs `duplicity` for backups, `btop`, `htop`, and `iotop` for monitoring,
   `mc` for file management, `ncdu` for disk usage analysis, and `ceph-common`
-  for Ceph client utilities.
+  for Ceph client utilities. Adds `ripgrep` (`rg`) for text search, `fd-find`
+  (`fd`) for file search, and `fzf` for interactive fuzzy selection.
   For the packages inherited from the base image, see the official
   [uCore Stable package inventory (SBOM)](https://projectucore.org/docs/verification/#software-bill-of-materials).
 - Appends `Zidenice` to `PRETTY_NAME` in `/usr/lib/os-release`. GitHub Actions
@@ -23,18 +24,30 @@ and check for updates are listed in [build_files/packages.txt](build_files/packa
 
 ## Container image releases
 
-The [build workflow](.github/workflows/build.yml) verifies the uCore index
-against the [upstream public key](.github/keys/ucore.pub) committed here and
-builds from the verified platform digests. A daily run checks for base changes
-or available updates to the installed RPMs and their added dependencies.
+The [Build container image](.github/workflows/build.yml) workflow runs on pull
+requests targeting `main`, pushes to `main`, manual dispatches, and daily at
+05:08 UTC (`08 5 * * *`). README-only pushes are excluded. CI verifies the
+uCore index against the [upstream public key](.github/keys/ucore.pub) and builds
+from the verified platform digests on native amd64 and arm64 runners.
 
-Merging a pull request requires lint and successful build and boot tests on
-both architectures. On `main`, CI
-publishes a signed candidate index and boots that exact digest in an amd64 and
-an arm64 QEMU guest. Each guest checks that the requested RPMs are installed.
-CI then promotes the tested digest and confirms the published tags resolve to
-it and have a valid signature. The hosted arm64 test uses QEMU and does not
-replace a Graviton deployment test.
+On the first attempt of a scheduled run, CI compares both base digests with
+`:latest`. If they match, DNF checks the requested RPMs and the dependencies
+added or upgraded by the image build against refreshed repository metadata.
+A newer RPM, a missing requested RPM, a missing layer inventory, or a
+changed base digest on either architecture triggers a build for both. If
+both architectures are current, the run skips the rebuild and publication.
+A repository refresh error fails the check. Updates to the rest of the system
+arrive through new uCore base digests.
+
+Pull requests build and boot both architectures without publishing. Merging
+requires lint and the combined build and boot check. For a publishing run on
+the default branch, CI signs a candidate index with Cosign using the
+`SIGNING_SECRET` repository secret and boots that exact digest in amd64 and
+arm64 QEMU guests. Each guest checks that the requested RPMs are installed.
+After both tests pass, CI promotes the tested digest and verifies the digest
+and signature for each tag. Production tags are `latest`, `latest.YYYYMMDD`,
+and `YYYYMMDD`, with dates in UTC. The hosted arm64 test runs in QEMU. Use the
+[AWS Graviton smoke test](#aws-graviton) to validate deployment on EC2.
 
 ## Configure image signature verification
 
@@ -48,11 +61,12 @@ sudo bash scripts/configure-image-trust.sh
 
 The script enables Sigstore signature discovery for the Zidenice repository and
 requires signatures from its key. It preserves other explicit policy rules and
-keeps the original policy in `/etc/containers/policy.json.before-zidenice`.
-If the global default allowed unsigned pulls, the script changes it to `reject`
-as required by signed bootc and rpm-ostree deployments. Container pulls that
-relied on that default need their own policy rule. Review those rules before
-applying the change on a host that runs other containers.
+backs up the original policy to `/etc/containers/policy.json.before-zidenice`
+when it first changes it. The script removes any `insecureAcceptAnything`
+entries from the global default and sets it to `reject` if no other entries
+remain. Container pulls that relied on the permissive default need their own
+policy rule. Review those rules before applying the change on a host that
+runs other containers.
 If you already configure this exact repository in `/etc/containers/registries.d/`,
 consolidate its settings to avoid duplicate repository entries.
 
@@ -70,7 +84,7 @@ digest=$(skopeo inspect --format '{{.Digest}}' "docker://$repo:$tag") &&
   printf '%s\n' "$image"
 ```
 
-See the [bootc signature policy documentation](https://bootc.dev/bootc/man/bootc-security.7.html#container-image-verification)
+See the [bootc signature policy documentation](https://bootc.dev/bootc/security.html#container-image-verification)
 and [uCore rebasing guide](https://projectucore.org/docs/rebasing/).
 
 ## Switch an existing bootc system
@@ -158,7 +172,8 @@ See [Create an EBS-backed AMI](https://docs.aws.amazon.com/AWSEC2/latest/UserGui
 ## Build locally
 
 From the repository root on an x86-64 or ARM64 Linux host with Podman and
-`just`, run the local build.
+`just`, run the local build. Podman pulls the base image named in the
+Containerfile. Upstream signature verification is part of the CI workflow.
 
 ```sh
 just build
@@ -244,30 +259,12 @@ root filesystem size of 10 GiB from [disk_config/disk.toml](disk_config/disk.tom
 [disk_config/iso.toml](disk_config/iso.toml) configures an interactive
 Anaconda installer. The ISO embeds the bootc image passed to the builder.
 
-The manual [Build disk images](.github/workflows/build-disk.yml) workflow
-uses the published `:latest` image on an amd64 runner. It uploads
-`zidenice-qcow2` and `zidenice-anaconda-iso` as separate GitHub Actions
-artifacts by default. With S3 enabled and the `S3_*` secrets configured, it
-uploads the build outputs to the configured bucket.
-
-## Builds and publishing
-
-The [Build container image](.github/workflows/build.yml) workflow runs on pull
-requests and pushes to `main`, by manual dispatch, and on Sundays at 05:08 UTC.
-README-only pushes are excluded. CI resolves the uCore manifest digest for
-each architecture and builds each image on a native runner. On the first
-attempt of a scheduled run, CI compares both base digests with `:latest`.
-If the base digests match, DNF checks the RPMs requested by Zidenice and any
-dependencies added or upgraded by its build against refreshed repository
-metadata. A newer RPM, a missing requested RPM, or a missing layer inventory
-on either architecture triggers a build for both. Updates to the rest of the
-system arrive through new uCore base digests. The check fails the workflow if
-it cannot refresh the enabled repositories.
-
-Production publishing runs on the default branch outside pull requests. After
-both builds succeed, the workflow signs the multi-architecture index with Cosign
-using the `SIGNING_SECRET` repository secret and publishes it as `latest`,
-`latest.YYYYMMDD`, and `YYYYMMDD`.
+The [Build disk images](.github/workflows/build-disk.yml) workflow uses the
+published `:latest` image on an amd64 runner. It runs on manual dispatch and
+on pull requests that touch the disk build files listed in the workflow.
+Manual runs upload `zidenice-qcow2` and `zidenice-anaconda-iso` as separate
+GitHub Actions artifacts by default. With S3 enabled and the `S3_*` secrets
+configured, manual runs upload the outputs to the configured bucket.
 
 ## License
 
