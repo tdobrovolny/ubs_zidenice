@@ -39,11 +39,13 @@ both architectures are current, the run skips the rebuild and publication.
 A repository refresh error fails the check. Updates to the rest of the system
 arrive through new uCore base digests.
 
-Pull requests build and boot both architectures without publishing. Merging
-requires lint and the combined build and boot check. For a publishing run on
-the default branch, CI signs a candidate index with Cosign using the
-`SIGNING_SECRET` repository secret and boots that exact digest in amd64 and
-arm64 QEMU guests. Each guest checks that the requested RPMs are installed.
+Pull requests build and boot both architectures without publishing. Each
+architecture job has 45 minutes for the build and boot test, including RPM
+downloads. Merging requires lint and the combined build and boot check. For a
+publishing run on the default branch, CI signs a candidate index with Cosign
+using the `SIGNING_SECRET` repository secret and boots that exact digest in
+amd64 and arm64 QEMU guests. Each guest checks that the requested RPMs are
+installed.
 After both tests pass, CI promotes the tested digest and verifies the digest
 and signature for each tag. Production tags are `latest`, `latest.YYYYMMDD`,
 and `YYYYMMDD`, with dates in UTC. The hosted arm64 test runs in QEMU. Use the
@@ -234,11 +236,13 @@ restore the inline `# pragma: allowlist secret` comment on that revision.
 
 ## Disk images
 
-The local disk recipes use privileged Podman via `sudo`. QCOW2 uses the
-unified Image Builder CLI pinned by digest. RAW and Anaconda ISO use Bootc
-Image Builder. QCOW2 and RAW default to the locally built image above. To
-build an ISO that tracks updates from GHCR after installation, use the
-published image.
+The local disk recipes use privileged Podman via `sudo`. QCOW2 and RAW use
+the unified Image Builder CLI pinned by digest. Anaconda ISO uses its
+`bootc-image-builder` compatibility entry point with Fedora's RPM tools
+and downloads the installer packages with OSBuild's curl source. Set
+`BIB_IMAGE` to override the ISO builder locally. QCOW2 and RAW default to the
+locally built image above. Use the published image to build an ISO that
+tracks updates from GHCR after installation.
 
 ```sh
 just build-qcow2
@@ -252,16 +256,16 @@ just build-iso ghcr.io/tdobrovolny/ubs_zidenice latest
 | RAW | `output/image/disk.raw` |
 | Anaconda ISO | `output/bootiso/install.iso` |
 
-QCOW2 uses [disk_config/qcow2.toml](disk_config/qcow2.toml) with a Btrfs root
-subvolume on a partition of at least 10 GiB. CI verifies the resulting QCOW2
-and checks the actual Btrfs filesystem size. RAW uses Btrfs with a minimum
-root filesystem size of 10 GiB from [disk_config/disk.toml](disk_config/disk.toml).
+QCOW2 and RAW use [disk_config/disk.toml](disk_config/disk.toml) with a Btrfs
+root subvolume on a partition of at least 10 GiB. CI checks the actual Btrfs
+filesystem size of both formats and verifies QCOW2 integrity.
 [disk_config/iso.toml](disk_config/iso.toml) configures an interactive
 Anaconda installer. The ISO embeds the bootc image passed to the builder.
 
 The [Build disk images](.github/workflows/build-disk.yml) workflow uses the
 published `:latest` image on an amd64 runner. It runs on manual dispatch and
 on pull requests that touch the disk build files listed in the workflow.
+Pull request runs also build and verify RAW.
 Manual runs upload `zidenice-qcow2` and `zidenice-anaconda-iso` as separate
 GitHub Actions artifacts by default. With S3 enabled and the `S3_*` secrets
 configured, manual runs upload the outputs to the configured bucket.

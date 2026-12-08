@@ -21,16 +21,15 @@ on:
       - main
     paths:
       - 'disk_config/disk.toml'
-      - 'disk_config/qcow2.toml'
       - 'disk_config/iso.toml'
-      - 'scripts/build-qcow2.sh'
+      - 'scripts/build-disk.sh'
+      - 'Justfile'
       - '.github/workflows/build-disk.yml'
 
 env:
   IMAGE_NAME: ${{ github.event.repository.name }} # output of build.yml, keep in sync
   IMAGE_REGISTRY: "ghcr.io/${{ github.repository_owner }}"  # do not edit
   DEFAULT_TAG: "latest"
-  BIB_IMAGE: "quay.io/centos-bootc/bootc-image-builder:latest"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref || github.run_id }}
@@ -43,7 +42,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        disk-type: ["qcow2", "anaconda-iso"]
+        disk-type: ${{ fromJSON(github.event_name == 'pull_request' && '["qcow2", "raw", "anaconda-iso"]' || '["qcow2", "anaconda-iso"]') }}
     permissions:
       contents: read
       packages: read
@@ -52,17 +51,11 @@ jobs:
     steps:
       - name: Prepare environment
         run: |
-          USER_UID=$(id -u)
-          USER_GID=$(id -g)
-          # Concatenate the types with a hyphen
-          DISK_TYPE=$(echo "${{ matrix.disk-type }}" | tr ' ' '-')
           # Lowercase the image uri
           {
             echo "IMAGE_REGISTRY=${IMAGE_REGISTRY,,}"
             echo "IMAGE_NAME=${IMAGE_NAME,,}"
-            echo "DISK_TYPE=${DISK_TYPE}"
-            echo "USER_UID=${USER_UID}"
-            echo "USER_GID=${USER_GID}"
+            echo "DISK_TYPE=${{ matrix.disk-type }}"
           } >> "$GITHUB_ENV"
 
       - name: Maximize build space
@@ -73,32 +66,43 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
 
-      - name: Build QCOW2
-        if: matrix.disk-type == 'qcow2'
+      - name: Build disk image
         shell: bash
         run: |
           image="$IMAGE_REGISTRY/$IMAGE_NAME:$DEFAULT_TAG"
+          case "$DISK_TYPE" in
+            qcow2) output=output/qcow2 ;;
+            raw) output=output/image ;;
+            anaconda-iso) output=output ;;
+          esac
           sudo podman pull "$image"
-          bash scripts/build-qcow2.sh "$image" output/qcow2
+          bash scripts/build-disk.sh "$DISK_TYPE" "$image" "$output"
 
-      - name: Verify the QCOW2 filesystem and size
-        if: matrix.disk-type == 'qcow2'
+      - name: Verify the disk filesystem and size
+        if: matrix.disk-type != 'anaconda-iso'
         shell: bash
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends qemu-utils fdisk btrfs-progs
-          qcow2=output/qcow2/disk.qcow2
-          raw=$(mktemp --suffix=.raw)
+          raw=output/image/disk.raw
+          temporary_raw=
           loop_device=
           trap '
             if [[ -n "$loop_device" ]]; then
               sudo losetup --detach "$loop_device"
             fi
-            rm -f -- "$raw"
+            if [[ -n "$temporary_raw" ]]; then
+              rm -f -- "$temporary_raw"
+            fi
           ' EXIT
 
-          qemu-img check -f qcow2 "$qcow2"
-          qemu-img convert -f qcow2 -O raw "$qcow2" "$raw"
+          if [[ $DISK_TYPE == qcow2 ]]; then
+            qcow2=output/qcow2/disk.qcow2
+            temporary_raw=$(mktemp --suffix=.raw)
+            raw=$temporary_raw
+            qemu-img check -f qcow2 "$qcow2"
+            qemu-img convert -f qcow2 -O raw "$qcow2" "$raw"
+          fi
           partitions=$(sfdisk --json "$raw" | jq -er '
             .partitiontable | .sectorsize as $sector |
             .partitions[] | [(.start * $sector), (.size * $sector)] | @tsv')
@@ -114,28 +118,15 @@ jobs:
               exit 0
             fi
           done <<< "$partitions"
-          echo "No Btrfs filesystem found in the QCOW2 image." >&2
+          echo "No Btrfs filesystem found in the $DISK_TYPE image." >&2
           exit 1
 
-      - name: Build Anaconda ISO
-        id: iso
-        if: matrix.disk-type == 'anaconda-iso'
-        uses: osbuild/bootc-image-builder-action@main
-        with:
-          builder-image: ${{ env.BIB_IMAGE }}
-          config-file: ./disk_config/iso.toml
-          image: ${{ env.IMAGE_REGISTRY }}/${{ env.IMAGE_NAME }}:${{ env.DEFAULT_TAG }}
-          rootfs: btrfs
-          chown: ${{ env.USER_UID }}:${{ env.USER_GID }}
-          types: anaconda-iso
-          additional-args: --use-librepo=True
-
-      - name: Upload disk images and Checksum to Job Artifacts
+      - name: Upload disk images to Job Artifacts
         if: inputs.upload-to-s3 != true && github.event_name != 'pull_request'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: zidenice-${{ matrix.disk-type }}
-          path: ${{ matrix.disk-type == 'qcow2' && 'output' || steps.iso.outputs.output-directory }}
+          path: output
           if-no-files-found: error
           retention-days: 0
           compression-level: 0
@@ -150,9 +141,8 @@ jobs:
           RCLONE_CONFIG_S3_SECRET_ACCESS_KEY: ${{ secrets.S3_SECRET_ACCESS_KEY }}
           RCLONE_CONFIG_S3_REGION: ${{ secrets.S3_REGION }}
           RCLONE_CONFIG_S3_ENDPOINT: ${{ secrets.S3_ENDPOINT }}
-          SOURCE_DIR: ${{ matrix.disk-type == 'qcow2' && 'output' || steps.iso.outputs.output-directory }}
           S3_BUCKET: ${{ secrets.S3_BUCKET_NAME }}
         run: |
           sudo apt-get update
           sudo apt-get install -y rclone
-          rclone copy "$SOURCE_DIR" "S3:${S3_BUCKET}"
+          rclone copy output "S3:${S3_BUCKET}"
