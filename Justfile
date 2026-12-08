@@ -126,10 +126,10 @@ _rootful_load_image $target_image=image_name $tag=default_tag:
 # Parameters:
 #   target_image: The name of the image to build (ex. localhost/fedora)
 #   tag: The tag of the image to build (ex. latest)
-#   type: The type of image to build (ex. qcow2, raw, anaconda-iso)
-#   config: The configuration file to use for the build (default: disk_config/disk.toml)
+#   type: The type of image to build (ex. anaconda-iso)
+#   config: The configuration file to use for the build
 
-# Example: just _rebuild-bib localhost/fedora latest qcow2 disk_config/disk.toml
+# Example: just _build-bib localhost/fedora latest anaconda-iso disk_config/iso.toml
 _build-bib $target_image $tag $type $config: (_rootful_load_image target_image tag)
     #!/usr/bin/env bash
     set -euo pipefail
@@ -169,20 +169,21 @@ _build-bib $target_image $tag $type $config: (_rootful_load_image target_image t
 # Parameters:
 #   target_image: The name of the image to build (ex. localhost/fedora)
 #   tag: The tag of the image to build (ex. latest)
-#   type: The type of image to build (ex. qcow2, raw, anaconda-iso)
-#   config: The configuration file to use for the build (default: disk_config/disk.toml)
+#   type: The type of image to build (ex. anaconda-iso)
+#   config: The configuration file to use for the build
 
-# Example: just _rebuild-bib localhost/fedora latest qcow2 disk_config/disk.toml
+# Example: just _rebuild-bib localhost/fedora latest anaconda-iso disk_config/iso.toml
 _rebuild-bib $target_image $tag $type $config: (build target_image tag) && (_build-bib target_image tag type config)
 
 # Build a QCOW2 virtual machine image
 [group('Build Virtal Machine Image')]
 build-qcow2 $target_image=("localhost/" + image_name) $tag=default_tag: (_rootful_load_image target_image tag)
-    bash scripts/build-qcow2.sh "${target_image}:${tag}" output/qcow2
+    bash scripts/build-disk.sh qcow2 "${target_image}:${tag}" output/qcow2
 
 # Build a RAW virtual machine image
 [group('Build Virtal Machine Image')]
-build-raw $target_image=("localhost/" + image_name) $tag=default_tag: && (_build-bib target_image tag "raw" "disk_config/disk.toml")
+build-raw $target_image=("localhost/" + image_name) $tag=default_tag: (_rootful_load_image target_image tag)
+    bash scripts/build-disk.sh raw "${target_image}:${tag}" output/image
 
 # Build an ISO virtual machine image
 [group('Build Virtal Machine Image')]
@@ -194,7 +195,7 @@ rebuild-qcow2 $target_image=("localhost/" + image_name) $tag=default_tag: (build
 
 # Rebuild a RAW virtual machine image
 [group('Build Virtal Machine Image')]
-rebuild-raw $target_image=("localhost/" + image_name) $tag=default_tag: && (_rebuild-bib target_image tag "raw" "disk_config/disk.toml")
+rebuild-raw $target_image=("localhost/" + image_name) $tag=default_tag: (build target_image tag) && (build-raw target_image tag)
 
 # Rebuild an ISO virtual machine image
 [group('Build Virtal Machine Image')]

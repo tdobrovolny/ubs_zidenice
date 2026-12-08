@@ -21,9 +21,9 @@ on:
       - main
     paths:
       - 'disk_config/disk.toml'
-      - 'disk_config/qcow2.toml'
       - 'disk_config/iso.toml'
-      - 'scripts/build-qcow2.sh'
+      - 'scripts/build-disk.sh'
+      - 'Justfile'
       - '.github/workflows/build-disk.yml'
 
 env:
@@ -43,7 +43,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        disk-type: ["qcow2", "anaconda-iso"]
+        disk-type: ${{ fromJSON(github.event_name == 'pull_request' && '["qcow2", "raw", "anaconda-iso"]' || '["qcow2", "anaconda-iso"]') }}
     permissions:
       contents: read
       packages: read
@@ -73,32 +73,43 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
 
-      - name: Build QCOW2
-        if: matrix.disk-type == 'qcow2'
+      - name: Build disk image
+        if: matrix.disk-type != 'anaconda-iso'
         shell: bash
         run: |
           image="$IMAGE_REGISTRY/$IMAGE_NAME:$DEFAULT_TAG"
+          output=output/qcow2
+          if [[ $DISK_TYPE == raw ]]; then
+            output=output/image
+          fi
           sudo podman pull "$image"
-          bash scripts/build-qcow2.sh "$image" output/qcow2
+          bash scripts/build-disk.sh "$DISK_TYPE" "$image" "$output"
 
-      - name: Verify the QCOW2 filesystem and size
-        if: matrix.disk-type == 'qcow2'
+      - name: Verify the disk filesystem and size
+        if: matrix.disk-type != 'anaconda-iso'
         shell: bash
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends qemu-utils fdisk btrfs-progs
-          qcow2=output/qcow2/disk.qcow2
-          raw=$(mktemp --suffix=.raw)
+          raw=output/image/disk.raw
+          temporary_raw=
           loop_device=
           trap '
             if [[ -n "$loop_device" ]]; then
               sudo losetup --detach "$loop_device"
             fi
-            rm -f -- "$raw"
+            if [[ -n "$temporary_raw" ]]; then
+              rm -f -- "$temporary_raw"
+            fi
           ' EXIT
 
-          qemu-img check -f qcow2 "$qcow2"
-          qemu-img convert -f qcow2 -O raw "$qcow2" "$raw"
+          if [[ $DISK_TYPE == qcow2 ]]; then
+            qcow2=output/qcow2/disk.qcow2
+            temporary_raw=$(mktemp --suffix=.raw)
+            raw=$temporary_raw
+            qemu-img check -f qcow2 "$qcow2"
+            qemu-img convert -f qcow2 -O raw "$qcow2" "$raw"
+          fi
           partitions=$(sfdisk --json "$raw" | jq -er '
             .partitiontable | .sectorsize as $sector |
             .partitions[] | [(.start * $sector), (.size * $sector)] | @tsv')
@@ -114,7 +125,7 @@ jobs:
               exit 0
             fi
           done <<< "$partitions"
-          echo "No Btrfs filesystem found in the QCOW2 image." >&2
+          echo "No Btrfs filesystem found in the $DISK_TYPE image." >&2
           exit 1
 
       - name: Build Anaconda ISO
