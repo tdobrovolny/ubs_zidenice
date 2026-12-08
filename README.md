@@ -238,11 +238,11 @@ restore the inline `# pragma: allowlist secret` comment on that revision.
 
 The local disk recipes use privileged Podman via `sudo`. QCOW2 and RAW use
 the unified Image Builder CLI pinned by digest. Anaconda ISO uses its
-`bootc-image-builder` compatibility entry point with Fedora's RPM tools so
-the builder can install Fedora's installer packages. Set `BIB_IMAGE` to
-override the ISO builder locally. QCOW2 and RAW default to the locally built
-image above. Use the published image to build an ISO that tracks updates from
-GHCR after installation.
+`bootc-image-builder` compatibility entry point with Fedora's RPM tools
+and downloads the installer packages with OSBuild's curl source. Set
+`BIB_IMAGE` to override the ISO builder locally. QCOW2 and RAW default to the
+locally built image above. Use the published image to build an ISO that
+tracks updates from GHCR after installation.
 
 ```sh
 just build-qcow2

@@ -28,15 +28,18 @@ if [[ $format == anaconda-iso ]]; then
     podman_args+=(--net=host --volume "$script_dir/../disk_config/iso.toml:/config.toml:ro")
     if [[ -n ${BIB_IMAGE:-} ]]; then
         podman_args+=(--pull=newer "$BIB_IMAGE")
+        use_librepo=true
     else
         # Use the Bootc Image Builder entry point with Fedora's RPM tools.
         podman_args+=(--volume /store --volume /rpmmd --entrypoint /bin/bash "$builder" -ec '
             ln /usr/bin/image-builder /usr/bin/bootc-image-builder
             exec /usr/bin/bootc-image-builder "$@"
         ' --)
+        # The Fedora builder's librepo source stalled on installer RPM downloads.
+        use_librepo=false
     fi
     sudo podman run "${podman_args[@]}" \
-        --type anaconda-iso --use-librepo=True --rootfs=btrfs \
+        --type anaconda-iso --use-librepo="$use_librepo" --rootfs=btrfs \
         --output /output --chown "$(id -u):$(id -g)" "$image"
     artifact=bootiso/install.iso
 else
