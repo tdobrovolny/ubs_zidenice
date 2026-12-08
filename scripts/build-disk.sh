@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if (( $# != 3 )) || [[ $1 != qcow2 && $1 != raw ]]; then
-    printf 'Usage: %s <qcow2|raw> <image-in-rootful-podman-storage> <output-directory>\n' "${0##*/}" >&2
+if (( $# != 3 )) || [[ $1 != qcow2 && $1 != raw && $1 != anaconda-iso ]]; then
+    printf 'Usage: %s <qcow2|raw|anaconda-iso> <image-in-rootful-podman-storage> <output-directory>\n' "${0##*/}" >&2
     exit 2
 fi
 
@@ -10,7 +10,6 @@ format=$1
 image=$2
 output=$3
 script_dir=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-blueprint="$script_dir/../disk_config/disk.toml"
 builder=ghcr.io/osbuild/image-builder-cli@sha256:9dc78be72c51ab332f6cc9407246de3b7cbcc09f90ac4782a38c5a0a7ce72e60 # pragma: allowlist secret
 
 mkdir -p -- "$output"
@@ -18,25 +17,39 @@ output=$(realpath -- "$output")
 staging=$(mktemp -d -- "$output/.build.XXXXXXXX")
 trap 'sudo rm -rf -- "$staging"' EXIT
 
-sudo podman run \
-    --rm \
-    --privileged \
-    --security-opt label=type:unconfined_t \
-    --volume /var/lib/containers/storage:/var/lib/containers/storage \
-    --volume "$blueprint:/blueprint.toml:ro" \
-    --volume "$staging:/output" \
-    "$builder" build \
-    --blueprint /blueprint.toml \
-    --bootc-ref "$image" \
-    --bootc-default-fs btrfs \
-    --output-dir /output \
-    --output-name disk \
-    "$format"
+podman_args=(
+    --rm --privileged
+    --security-opt label=type:unconfined_t
+    --volume /var/lib/containers/storage:/var/lib/containers/storage
+    --volume "$staging:/output"
+)
 
-artifact="$staging/disk.$format"
+if [[ $format == anaconda-iso ]]; then
+    podman_args+=(--net=host --volume "$script_dir/../disk_config/iso.toml:/config.toml:ro")
+    if [[ -n ${BIB_IMAGE:-} ]]; then
+        podman_args+=(--pull=newer "$BIB_IMAGE")
+    else
+        # Use the Bootc Image Builder entry point with Fedora's RPM tools.
+        podman_args+=(--entrypoint /bin/bash "$builder" -ec '
+            ln /usr/bin/image-builder /usr/bin/bootc-image-builder
+            exec /usr/bin/bootc-image-builder "$@"
+        ' --)
+    fi
+    sudo podman run "${podman_args[@]}" \
+        --type anaconda-iso --use-librepo=True --rootfs=btrfs \
+        --output /output --chown "$(id -u):$(id -g)" "$image"
+    artifact="$staging/bootiso/install.iso"
+else
+    sudo podman run "${podman_args[@]}" \
+        --volume "$script_dir/../disk_config/disk.toml:/blueprint.toml:ro" \
+        "$builder" build --blueprint /blueprint.toml \
+        --bootc-ref "$image" --bootc-default-fs btrfs \
+        --output-dir /output --output-name disk "$format"
+    artifact="$staging/disk.$format"
+fi
 if [[ ! -s "$artifact" ]]; then
-    printf 'Image Builder did not produce %s\n' "$artifact" >&2
+    printf 'Image Builder did not produce %s\n' "${artifact#"$staging/"}" >&2
     exit 1
 fi
 sudo chown -- "$(id -u):$(id -g)" "$artifact"
-mv -fT -- "$artifact" "$output/disk.$format"
+mv -fT -- "$artifact" "$output/${artifact##*/}"

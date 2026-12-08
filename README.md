@@ -39,11 +39,13 @@ both architectures are current, the run skips the rebuild and publication.
 A repository refresh error fails the check. Updates to the rest of the system
 arrive through new uCore base digests.
 
-Pull requests build and boot both architectures without publishing. Merging
-requires lint and the combined build and boot check. For a publishing run on
-the default branch, CI signs a candidate index with Cosign using the
-`SIGNING_SECRET` repository secret and boots that exact digest in amd64 and
-arm64 QEMU guests. Each guest checks that the requested RPMs are installed.
+Pull requests build and boot both architectures without publishing. Each
+architecture job has 45 minutes for the build and boot test, including RPM
+downloads. Merging requires lint and the combined build and boot check. For a
+publishing run on the default branch, CI signs a candidate index with Cosign
+using the `SIGNING_SECRET` repository secret and boots that exact digest in
+amd64 and arm64 QEMU guests. Each guest checks that the requested RPMs are
+installed.
 After both tests pass, CI promotes the tested digest and verifies the digest
 and signature for each tag. Production tags are `latest`, `latest.YYYYMMDD`,
 and `YYYYMMDD`, with dates in UTC. The hosted arm64 test runs in QEMU. Use the
@@ -235,10 +237,12 @@ restore the inline `# pragma: allowlist secret` comment on that revision.
 ## Disk images
 
 The local disk recipes use privileged Podman via `sudo`. QCOW2 and RAW use
-the unified Image Builder CLI pinned by digest. Anaconda ISO uses Bootc
-Image Builder. QCOW2 and RAW default to the locally built image above. To
-build an ISO that tracks updates from GHCR after installation, use the
-published image.
+the unified Image Builder CLI pinned by digest. Anaconda ISO uses its
+`bootc-image-builder` compatibility entry point with Fedora's RPM tools so
+the builder can install Fedora's installer packages. Set `BIB_IMAGE` to
+override the ISO builder locally. QCOW2 and RAW default to the locally built
+image above. Use the published image to build an ISO that tracks updates from
+GHCR after installation.
 
 ```sh
 just build-qcow2
