@@ -30,7 +30,7 @@ if [[ $format == anaconda-iso ]]; then
         podman_args+=(--pull=newer "$BIB_IMAGE")
     else
         # Use the Bootc Image Builder entry point with Fedora's RPM tools.
-        podman_args+=(--entrypoint /bin/bash "$builder" -ec '
+        podman_args+=(--volume /store --volume /rpmmd --entrypoint /bin/bash "$builder" -ec '
             ln /usr/bin/image-builder /usr/bin/bootc-image-builder
             exec /usr/bin/bootc-image-builder "$@"
         ' --)
@@ -38,18 +38,22 @@ if [[ $format == anaconda-iso ]]; then
     sudo podman run "${podman_args[@]}" \
         --type anaconda-iso --use-librepo=True --rootfs=btrfs \
         --output /output --chown "$(id -u):$(id -g)" "$image"
-    artifact="$staging/bootiso/install.iso"
+    artifact=bootiso/install.iso
 else
     sudo podman run "${podman_args[@]}" \
         --volume "$script_dir/../disk_config/disk.toml:/blueprint.toml:ro" \
         "$builder" build --blueprint /blueprint.toml \
         --bootc-ref "$image" --bootc-default-fs btrfs \
         --output-dir /output --output-name disk "$format"
-    artifact="$staging/disk.$format"
+    artifact="disk.$format"
 fi
-if [[ ! -s "$artifact" ]]; then
-    printf 'Image Builder did not produce %s\n' "${artifact#"$staging/"}" >&2
+if [[ ! -s "$staging/$artifact" ]]; then
+    printf 'Image Builder did not produce %s\n' "$artifact" >&2
     exit 1
 fi
-sudo chown -- "$(id -u):$(id -g)" "$artifact"
-mv -fT -- "$artifact" "$output/${artifact##*/}"
+mkdir -p -- "$(dirname -- "$output/$artifact")"
+sudo chown -- "$(id -u):$(id -g)" "$staging/$artifact"
+mv -fT -- "$staging/$artifact" "$output/$artifact"
+if [[ $format == anaconda-iso && -f "$staging/manifest-anaconda-iso.json" ]]; then
+    mv -fT -- "$staging/manifest-anaconda-iso.json" "$output/manifest-anaconda-iso.json"
+fi

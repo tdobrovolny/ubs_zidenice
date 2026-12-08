@@ -73,7 +73,7 @@ jobs:
           case "$DISK_TYPE" in
             qcow2) output=output/qcow2 ;;
             raw) output=output/image ;;
-            anaconda-iso) output=output/bootiso ;;
+            anaconda-iso) output=output ;;
           esac
           sudo podman pull "$image"
           bash scripts/build-disk.sh "$DISK_TYPE" "$image" "$output"

@@ -133,7 +133,7 @@ build-raw $target_image=("localhost/" + image_name) $tag=default_tag: (_rootful_
 # Build an ISO virtual machine image
 [group('Build Virtal Machine Image')]
 build-iso $target_image=("localhost/" + image_name) $tag=default_tag: (_rootful_load_image target_image tag)
-    bash scripts/build-disk.sh anaconda-iso "${target_image}:${tag}" output/bootiso
+    bash scripts/build-disk.sh anaconda-iso "${target_image}:${tag}" output
 
 # Rebuild a QCOW2 virtual machine image
 [group('Build Virtal Machine Image')]
