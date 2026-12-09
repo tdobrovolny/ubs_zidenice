@@ -1,0 +1,3 @@
+disable consul.service
+disable prometheus-node-exporter.service
+disable filebeat.service

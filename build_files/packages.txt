@@ -8,3 +8,12 @@ ceph-common
 ripgrep
 fd-find
 fzf
+python3
+python3-libselinux
+python3-requests
+python3-cryptography
+policycoreutils-python-utils
+python3-firewall
+consul
+node-exporter
+filebeat

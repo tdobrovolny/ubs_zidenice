@@ -33,6 +33,31 @@ The [Containerfile](Containerfile) defaults to uCore and accepts a
 `BASE_IMAGE` override. Both variants install and check the same custom
 RPMs listed in [build_files/packages.txt](build_files/packages.txt).
 
+## Host management and observability
+
+Both variants can serve as managed hosts for Ansible over SSH. With the
+Python 3.15 supplied by the current images, use
+[`ansible-core` 2.22 or later](https://docs.ansible.com/projects/ansible/latest/reference_appendices/release_and_maintenance.html)
+on the control node. Use the SSH account provisioned for the host and set
+`ansible_python_interpreter` to
+`/usr/bin/python3` in the inventory if you want to select it explicitly.
+The images include Python bindings for SELinux and firewalld, Requests,
+Cryptography, and SELinux administration tools such as `semanage`.
+
+Both variants include Consul, Prometheus Node Exporter, and Filebeat for log
+collection. Consul comes from HashiCorp's Fedora repository, Filebeat from
+Elastic's 9.x repository, and Node Exporter from Fedora. The vendor repositories
+verify RPM signatures and are limited to their respective packages. The
+scheduled RPM update check includes all three.
+
+The `consul.service`, `prometheus-node-exporter.service`, and `filebeat.service`
+units are disabled by default. Configure each service you intend to use,
+including Filebeat inputs and its output, before starting it with
+`sudo systemctl start <unit>`. Use `sudo systemctl enable --now <unit>` to
+start it and explicitly opt in to starting it on future boots.
+Consul's default data directory, `/opt/consul`, is provisioned in persistent
+`/var` at boot.
+
 ## Container image releases
 
 The [Build container image](.github/workflows/build.yml) workflow runs on pull
@@ -229,8 +254,10 @@ and use `--tag localhost/ubs_zidenice:minimal`.
 ## VM smoke tests
 
 The PR and signed candidate checks boot a fresh bootc installation for each
-variant on amd64 and arm64. They check the requested RPMs and exercise both
-Docker with Docker Compose and Podman with `podman-compose` on each variant.
+variant on amd64 and arm64. They check the requested RPMs, import the Python
+bindings used for Ansible management, and verify that the three observability
+services are installed, disabled and inactive. They exercise Docker with
+Docker Compose and Podman with `podman-compose` on each variant.
 For each engine, they run the engine and Compose version commands, engine
 info, a direct Alpine container, and an Alpine Compose service. Both launch
 paths must print the expected message. The VM also checks SELinux enforcing

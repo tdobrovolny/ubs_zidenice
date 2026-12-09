@@ -1,0 +1,15 @@
+[zidenice-hashicorp]
+name=HashiCorp Stable (Consul)
+baseurl=https://rpm.releases.hashicorp.com/fedora/$releasever/$basearch/stable
+gpgcheck=1
+gpgkey=https://rpm.releases.hashicorp.com/gpg
+includepkgs=consul
+enabled=1
+
+[zidenice-elastic]
+name=Elastic 9.x (Filebeat)
+baseurl=https://artifacts.elastic.co/packages/9.x/yum
+gpgcheck=1
+gpgkey=https://artifacts.elastic.co/GPG-KEY-elasticsearch
+includepkgs=filebeat
+enabled=1

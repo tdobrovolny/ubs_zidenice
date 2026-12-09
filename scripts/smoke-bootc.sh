@@ -90,6 +90,18 @@ smoke_vm_start "$disk" raw root
 smoke_wait_boot
 smoke_ssh bootc status --json | jq -e '.status.booted.image.imageDigest | startswith("sha256:")'
 smoke_ssh "rpm -q --whatprovides --$packages_to_check"
+smoke_ssh "/usr/bin/python3 -c 'import cryptography, firewall, requests, selinux'"
+smoke_ssh semanage --help
+smoke_ssh consul version
+smoke_ssh runuser -u consul -- test -w /opt/consul
+smoke_ssh prometheus-node-exporter --version
+smoke_ssh filebeat version
+for unit in consul.service prometheus-node-exporter.service filebeat.service; do
+    enabled=$(smoke_ssh systemctl is-enabled "$unit" || :)
+    active=$(smoke_ssh systemctl is-active "$unit" || :)
+    printf '%s: %s, %s\n' "$unit" "$enabled" "$active"
+    [[ "$enabled" == disabled && "$active" == inactive ]]
+done
 smoke_guest docker runtime
 smoke_guest podman runtime
 smoke_guest docker firewall-init
