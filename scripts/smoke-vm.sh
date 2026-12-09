@@ -55,9 +55,11 @@ PY
         -o ConnectTimeout=3 -o ServerAliveInterval=5 -o ServerAliveCountMax=3
         -o StrictHostKeyChecking=accept-new -o "UserKnownHostsFile=$workdir/known_hosts"
         -o LogLevel=ERROR "$user@127.0.0.1")
+    # The guest boots from disk. Leave the optional network boot ROM disabled.
     "$qemu" -machine "$machine" "${acceleration[@]}" \
         -display none -monitor none -serial "file:$workdir/serial.log" -m 4096 -smp 4 \
-        -nic "user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:$port-:22" \
+        -netdev "user,id=smoke-net,hostfwd=tcp:127.0.0.1:$port-:22" \
+        -device virtio-net-pci,netdev=smoke-net,romfile= \
         -device virtio-serial-pci \
         -chardev "socket,id=qga,path=$workdir/qga.sock,server=on,wait=off" \
         -device virtserialport,chardev=qga,name=org.qemu.guest_agent.0 \
