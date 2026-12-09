@@ -17,9 +17,19 @@ rpm_inventory() {
 inventory_dir=$(mktemp -d)
 trap 'rm -rf -- "$inventory_dir"' EXIT
 
-mapfile -t rpm_packages < "$(dirname -- "${BASH_SOURCE[0]}")/packages.txt"
+build_dir=$(dirname -- "${BASH_SOURCE[0]}")
+mapfile -t rpm_packages < "$build_dir/packages.txt"
+install -m 0644 "$build_dir/management-agents.repo" /etc/yum.repos.d/zidenice-management-agents.repo
+install -m 0644 "$build_dir/05-zidenice-management-agents.preset" /usr/lib/systemd/system-preset/
+# Let the Consul RPM follow the /opt symlink during installation.
+mkdir -p /var/opt
 rpm_inventory > "$inventory_dir/base"
 dnf5 install -y "${rpm_packages[@]}"
+systemctl --root=/ preset consul.service prometheus-node-exporter.service filebeat.service
+# The Consul RPM creates /opt/consul during installation. On bootc, /opt
+# points into persistent /var, so provision the account and directory at boot.
+install -m 0644 "$build_dir/consul.sysusers.conf" /usr/lib/sysusers.d/zidenice-consul.conf
+install -m 0644 "$build_dir/consul.tmpfiles.conf" /usr/lib/tmpfiles.d/zidenice-consul.conf
 rpm_inventory > "$inventory_dir/installed"
 # DNF can satisfy a requested name with another package, as with iotop-c.
 rpm -q --whatprovides --queryformat '%{NAME}.%{ARCH}\n' -- "${rpm_packages[@]}" > "$inventory_dir/requested"
