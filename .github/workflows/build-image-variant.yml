@@ -261,9 +261,11 @@ jobs:
         env:
           LOCAL_IMAGE: localhost/${{ env.IMAGE_NAME }}:${{ env.STAGING_PREFIX }}build-${{ github.run_id }}-${{ matrix.arch }}
           ARCH: ${{ matrix.arch }}
+          ENGINE: ${{ inputs.tag == 'minimal' && 'podman' || 'docker' }}
+          SMOKE_INSTALL_DEPS: '1'
         run: |
           podman save "$LOCAL_IMAGE" | sudo podman load
-          bash scripts/smoke-bootc.sh "$LOCAL_IMAGE" "$ARCH"
+          bash scripts/smoke-bootc.sh "$LOCAL_IMAGE" "$ARCH" "$ENGINE"
 
       - name: Login to GitHub Container Registry
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
@@ -386,11 +388,13 @@ jobs:
         env:
           IMAGE: ${{ needs.candidate.outputs.image }}
           ARCH: ${{ matrix.arch }}
+          ENGINE: ${{ inputs.tag == 'minimal' && 'podman' || 'docker' }}
+          SMOKE_INSTALL_DEPS: '1'
         run: |
           cosign verify --key cosign.pub "$IMAGE" > /dev/null
           sudo bash scripts/configure-image-trust.sh /etc/containers "${IMAGE%@*}"
           sudo podman pull "$IMAGE"
-          bash scripts/smoke-bootc.sh "$IMAGE" "$ARCH"
+          bash scripts/smoke-bootc.sh "$IMAGE" "$ARCH" "$ENGINE"
 
   publish:
     name: Promote tested image

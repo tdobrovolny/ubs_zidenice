@@ -7,8 +7,10 @@ actual scripts or workflows.
 
 1. Fetch the current `origin/main` and make changes on a separate branch.
    Preserve existing user changes.
-2. Run the local checks documented in the README. Push the branch and open a
-   draft pull request targeting `main` (`gh pr create --draft --base main`).
+2. Develop and debug locally. Run the applicable lint, builds and
+   [VM smoke tests](README.md#vm-smoke-tests) locally wherever possible
+   before using GitHub Actions. Push the branch and open a draft pull request
+   targeting `main` (`gh pr create --draft --base main`).
    Open it as a draft so GitHub Actions can run lint and the image build and
    boot checks while the change is still under review.
 3. Check GitHub's current requirements for `main` and wait for the applicable
