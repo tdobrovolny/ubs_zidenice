@@ -1,17 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if (( $# != 3 )); then
-    printf 'Usage: %s <image-in-rootful-podman-storage> <amd64|arm64> <docker|podman>\n' "${0##*/}" >&2
+if (( $# != 2 )); then
+    printf 'Usage: %s <image-in-rootful-podman-storage> <amd64|arm64>\n' "${0##*/}" >&2
     exit 2
 fi
 image=$1
 arch=$2
-engine=$3
-case "$engine" in
-    docker|podman) ;;
-    *) echo "Unsupported container engine: $engine" >&2; exit 2 ;;
-esac
 
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck disable=SC1091
@@ -95,7 +90,8 @@ smoke_vm_start "$disk" raw root
 smoke_wait_boot
 smoke_ssh bootc status --json | jq -e '.status.booted.image.imageDigest | startswith("sha256:")'
 smoke_ssh "rpm -q --whatprovides --$packages_to_check"
-smoke_guest "$engine" runtime
-smoke_guest "$engine" firewall-init
+smoke_guest docker runtime
+smoke_guest podman runtime
+smoke_guest docker firewall-init
 smoke_guest_agent
 echo 'Zidenice boot smoke test passed'
