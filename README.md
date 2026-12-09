@@ -60,8 +60,8 @@ including RPM downloads. Merging requires lint and the combined build and
 boot check. For a publishing run on the default branch, CI signs the
 candidate index and its platform manifests with Cosign using the
 `SIGNING_SECRET` repository secret. Each runner pulls the candidate by
-digest with the same trust policy used on deployed hosts, then boots it in
-QEMU and checks the requested RPMs.
+digest with the same trust policy used on deployed hosts, then runs the
+[VM smoke tests](#vm-smoke-tests) in QEMU.
 After both tests pass, CI promotes the tested digest and verifies the digest
 and signature for each release tag listed above. The hosted arm64 test runs in
 QEMU. Use the [AWS Graviton smoke test](#aws-graviton) to validate deployment
@@ -225,6 +225,68 @@ podman build \
 For a direct Minimal build, add
 `--build-arg BASE_IMAGE=ghcr.io/ublue-os/ucore-minimal:stable`
 and use `--tag localhost/ubs_zidenice:minimal`.
+
+## VM smoke tests
+
+The PR and signed candidate checks boot a fresh bootc installation for each
+variant on amd64 and arm64. They check the requested RPMs and exercise Docker
+on `latest` and Podman with `podman-compose` on `minimal`. The runtime checks
+run the engine and Compose version commands, engine info, a direct Alpine
+container, and an Alpine Compose service. Both launch paths must print the
+expected message. The VM also checks SELinux enforcing and the container
+process label, verifies firewalld can block and allow traffic from a separate
+network namespace, and answers a guest-agent ping from QEMU.
+
+Run the same fresh-install test locally from the repository root. It needs
+QEMU with UEFI firmware, `jq`, Python 3, OpenSSH, and root access for Podman,
+loop devices and filesystem tools (`sfdisk`, `mkfs.vfat`, `mkfs.ext4`,
+`mkfs.btrfs`). The guest needs internet access to pull Alpine.
+
+```sh
+arch=amd64  # Use arm64 on an ARM host.
+just build
+podman save localhost/ubs_zidenice:latest | sudo podman load
+bash scripts/smoke-bootc.sh localhost/ubs_zidenice:latest "$arch" docker
+
+just build-minimal
+podman save localhost/ubs_zidenice:minimal | sudo podman load
+bash scripts/smoke-bootc.sh localhost/ubs_zidenice:minimal "$arch" podman
+```
+
+Use the lifecycle test to start from a Fedora CoreOS Stable QEMU image.
+It needs a matching architecture, the same QEMU, UEFI, `jq`, Python and SSH
+tools, plus `qemu-img`, Podman and sufficient space for an overlay and the
+local registry. It runs without host root access. Both VM tests use KVM when
+available and software emulation otherwise.
+
+```sh
+mkdir -p output/fcos
+coreos-installer download -s stable -p qemu -f qcow2.xz --decompress -C output/fcos
+fcos='output/fcos/REPLACE-WITH-DOWNLOADED-FILENAME.qcow2'
+bash scripts/smoke-lifecycle.sh "$fcos" "$arch" podman localhost/ubs_zidenice:minimal
+```
+
+The command above rebases stock Fedora CoreOS directly to the candidate with
+`rpm-ostree`, confirms the booted image digest, and exercises the runtime,
+firewall and guest agent. To test upgrading, give the script a previous image
+of the same variant already in local Podman storage. Use a verified release
+digest from [Configure image signature verification](#configure-image-signature-verification).
+
+```sh
+podman pull "$image"  # Set image to the previous verified latest release digest.
+bash scripts/smoke-lifecycle.sh "$fcos" "$arch" docker \
+  localhost/ubs_zidenice:latest "$image"
+```
+
+In this mode the VM rebases to the previous release, writes data to a named
+volume and adds a permanent firewall rule. The test advances the registry
+tag, runs `rpm-ostree upgrade` and reboots into the candidate, then rolls back
+and reboots into the previous image. It checks the booted digests, the original
+volume contents, and the firewall rule after both reboots. Use `podman` and the
+corresponding Minimal images to test the same sequence with Podman. The
+lifecycle registry uses HTTP over QEMU's local user network for the test
+images. Signature verification for releases remains in the signed candidate
+workflow.
 
 ## Lint and pre-commit checks
 
