@@ -229,13 +229,14 @@ and use `--tag localhost/ubs_zidenice:minimal`.
 ## VM smoke tests
 
 The PR and signed candidate checks boot a fresh bootc installation for each
-variant on amd64 and arm64. They check the requested RPMs and exercise Docker
-on `latest` and Podman with `podman-compose` on `minimal`. The runtime checks
-run the engine and Compose version commands, engine info, a direct Alpine
-container, and an Alpine Compose service. Both launch paths must print the
-expected message. The VM also checks SELinux enforcing and the container
-process label, verifies firewalld can block and allow traffic from a separate
-network namespace, and answers a guest-agent ping from QEMU.
+variant on amd64 and arm64. They check the requested RPMs and exercise both
+Docker with Docker Compose and Podman with `podman-compose` on each variant.
+For each engine, they run the engine and Compose version commands, engine
+info, a direct Alpine container, and an Alpine Compose service. Both launch
+paths must print the expected message. The VM also checks SELinux enforcing
+and each engine's container process label, verifies firewalld can block and
+allow traffic from a separate network namespace, and answers a guest-agent
+ping from QEMU.
 
 Run the same fresh-install test locally from the repository root. It needs
 QEMU with UEFI firmware, `jq`, Python 3, OpenSSH, and root access for Podman,
@@ -246,11 +247,11 @@ loop devices and filesystem tools (`sfdisk`, `mkfs.vfat`, `mkfs.ext4`,
 arch=amd64  # Use arm64 on an ARM host.
 just build
 podman save localhost/ubs_zidenice:latest | sudo podman load
-bash scripts/smoke-bootc.sh localhost/ubs_zidenice:latest "$arch" docker
+bash scripts/smoke-bootc.sh localhost/ubs_zidenice:latest "$arch"
 
 just build-minimal
 podman save localhost/ubs_zidenice:minimal | sudo podman load
-bash scripts/smoke-bootc.sh localhost/ubs_zidenice:minimal "$arch" podman
+bash scripts/smoke-bootc.sh localhost/ubs_zidenice:minimal "$arch"
 ```
 
 Use the lifecycle test to start from a Fedora CoreOS Stable QEMU image.
@@ -282,11 +283,10 @@ In this mode the VM rebases to the previous release, writes data to a named
 volume and adds a permanent firewall rule. The test advances the registry
 tag, runs `rpm-ostree upgrade` and reboots into the candidate, then rolls back
 and reboots into the previous image. It checks the booted digests, the original
-volume contents, and the firewall rule after both reboots. Use `podman` and the
-corresponding Minimal images to test the same sequence with Podman. The
-lifecycle registry uses HTTP over QEMU's local user network for the test
-images. Signature verification for releases remains in the signed candidate
-workflow.
+volume contents, and the firewall rule after both reboots. Choose `docker` or
+`podman` for the lifecycle test on either variant. The lifecycle registry uses
+HTTP over QEMU's local user network for the test images. Signature verification
+for releases remains in the signed candidate workflow.
 
 ## Lint and pre-commit checks
 
