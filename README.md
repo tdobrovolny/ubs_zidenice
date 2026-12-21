@@ -265,6 +265,16 @@ and each engine's container process label, verifies firewalld can block and
 allow traffic from a separate network namespace, and answers a guest-agent
 ping from QEMU.
 
+Both VM tests print the QEMU version, host architecture, acceleration
+(KVM or TCG), CPU model and time spent waiting for SSH. If the check fails,
+the log distinguishes a running VM from a QEMU process that exited.
+The last 150 lines of the serial console appear in the job log. PR and
+signed candidate jobs also retain the full console as a
+`serial-<variant>-<arch>-<attempt>` artifact for seven days when available.
+For local failures, set `SMOKE_SERIAL_LOG="$PWD/serial.log"` before running
+either script (export it or prefix the command). Use a new path for each
+test to avoid overwriting an earlier log.
+
 Run the same fresh-install test locally from the repository root. It needs
 QEMU with UEFI firmware, `jq`, Python 3, OpenSSH, and root access for Podman,
 loop devices and filesystem tools (`sfdisk`, `mkfs.vfat`, `mkfs.ext4`,
