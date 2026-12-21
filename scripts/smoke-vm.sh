@@ -56,6 +56,9 @@ PY
         -o StrictHostKeyChecking=accept-new -o "UserKnownHostsFile=$workdir/known_hosts"
         -o LogLevel=ERROR "$user@127.0.0.1")
     # The guest boots from disk. Leave the optional network boot ROM disabled.
+    printf 'QEMU: %s on %s, acceleration=%s, cpu=%s\n' \
+        "$qemu" "$(uname -m)" "${acceleration[1]}" "${acceleration[3]}"
+    "$qemu" --version
     "$qemu" -machine "$machine" "${acceleration[@]}" \
         -display none -monitor none -serial "file:$workdir/serial.log" -m 4096 -smp 4 \
         -netdev "user,id=smoke-net,hostfwd=tcp:127.0.0.1:$port-:22" \
@@ -75,17 +78,23 @@ smoke_ssh() {
 
 smoke_wait_boot() {
     local previous=${1:-} current timeout=${SMOKE_BOOT_TIMEOUT:-480}
-    local deadline=$((SECONDS + timeout))
+    local start=$SECONDS
+    local deadline=$((start + timeout))
     while kill -0 "$vm_pid" 2>/dev/null && (( SECONDS < deadline )); do
         if current=$(timeout 8s ssh "${ssh_args[@]}" cat /proc/sys/kernel/random/boot_id 2>/dev/null) &&
             [[ -n "$current" && "$current" != "$previous" ]]; then
             boot_id=$current
-            printf 'VM booted with ID %s\n' "$boot_id"
+            printf 'VM booted with ID %s after %ss\n' "$boot_id" "$((SECONDS - start))"
             return
         fi
         sleep 2
     done
-    echo 'Timed out waiting for a new VM boot over SSH, or QEMU exited.' >&2
+    if kill -0 "$vm_pid" 2>/dev/null; then
+        printf 'SSH boot check timed out after %ss (limit %ss). QEMU is still running.\n' \
+            "$((SECONDS - start))" "$timeout" >&2
+    else
+        printf 'QEMU exited after %ss before SSH confirmed a new boot.\n' "$((SECONDS - start))" >&2
+    fi
     return 1
 }
 
@@ -132,6 +141,10 @@ smoke_vm_stop() {
 
 smoke_vm_diagnostics() {
     if [[ -s "$workdir/serial.log" ]]; then
+        if [[ -n "${SMOKE_SERIAL_LOG:-}" ]]; then
+            cp -- "$workdir/serial.log" "$SMOKE_SERIAL_LOG" ||
+                printf 'Could not save serial console to %s\n' "$SMOKE_SERIAL_LOG" >&2
+        fi
         tail -n 150 "$workdir/serial.log" >&2
     fi
 }

@@ -262,9 +262,19 @@ jobs:
           LOCAL_IMAGE: localhost/${{ env.IMAGE_NAME }}:${{ env.STAGING_PREFIX }}build-${{ github.run_id }}-${{ matrix.arch }}
           ARCH: ${{ matrix.arch }}
           SMOKE_INSTALL_DEPS: '1'
+          SMOKE_SERIAL_LOG: ${{ runner.temp }}/serial.log
         run: |
           podman save "$LOCAL_IMAGE" | sudo podman load
           bash scripts/smoke-bootc.sh "$LOCAL_IMAGE" "$ARCH"
+
+      - name: Upload failed VM serial console
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: serial-${{ inputs.tag }}-${{ matrix.arch }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/serial.log
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Login to GitHub Container Registry
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
@@ -388,11 +398,21 @@ jobs:
           IMAGE: ${{ needs.candidate.outputs.image }}
           ARCH: ${{ matrix.arch }}
           SMOKE_INSTALL_DEPS: '1'
+          SMOKE_SERIAL_LOG: ${{ runner.temp }}/serial.log
         run: |
           cosign verify --key cosign.pub "$IMAGE" > /dev/null
           sudo bash scripts/configure-image-trust.sh /etc/containers "${IMAGE%@*}"
           sudo podman pull "$IMAGE"
           bash scripts/smoke-bootc.sh "$IMAGE" "$ARCH"
+
+      - name: Upload failed VM serial console
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: serial-${{ inputs.tag }}-${{ matrix.arch }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/serial.log
+          if-no-files-found: ignore
+          retention-days: 7
 
   publish:
     name: Promote tested image
