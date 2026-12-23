@@ -11,6 +11,9 @@ on:
       - main
     paths-ignore:
       - '**/README.md'
+      - '.github/workflows/build-disk.yml'
+      - 'disk_config/**'
+      - 'scripts/build-disk.sh'
   workflow_dispatch:
     inputs:
       publish_graviton_test:

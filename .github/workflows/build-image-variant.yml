@@ -447,12 +447,31 @@ jobs:
         env:
           index: ${{ needs.candidate.outputs.image }}
           PUBLISH_TAGS: ${{ needs.check_upstream.outputs.publish_tags }}
+          BUILD_TIMESTAMP: ${{ needs.check_upstream.outputs.timestamp }}
         run: |
           image=${index%@*}
           expected=${index##*@}
           manifest=$(mktemp)
-          trap 'rm -f -- "$manifest"' EXIT
+          errors=$(mktemp)
+          trap 'rm -f -- "$manifest" "$errors"' EXIT
           read -r -a tags <<< "$PUBLISH_TAGS"
+
+          # A retried boot test may finish after a newer run has published.
+          for tag in "${tags[@]}"; do
+            if config=$(skopeo inspect --override-os linux --override-arch amd64 --retry-times 3 \
+                --config "docker://$image:$tag" 2>"$errors"); then
+              created=$(jq -r '.config.Labels["org.opencontainers.image.created"] // empty' <<< "$config")
+              if [[ $created > $BUILD_TIMESTAMP ]]; then
+                printf 'Publication stopped. %s:%s already points to a newer build (%s).\n' \
+                  "$image" "$tag" "$created" >&2
+                exit 1
+              fi
+            elif ! grep -Eqi 'manifest unknown|name unknown' "$errors"; then
+              cat "$errors" >&2
+              exit 1
+            fi
+          done
+
           for tag in "${tags[@]}"; do
             skopeo copy --all --preserve-digests --retry-times 3 "docker://$index" "docker://$image:$tag"
             skopeo inspect --raw --retry-times 3 "docker://$image:$tag" > "$manifest"

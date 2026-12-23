@@ -62,7 +62,9 @@ Consul's default data directory, `/opt/consul`, is provisioned in persistent
 
 The [Build container image](.github/workflows/build.yml) workflow runs on pull
 requests targeting `main`, pushes to `main`, manual dispatches, and daily at
-05:08 UTC (`08 5 * * *`). README-only pushes are excluded. CI verifies the
+05:08 UTC (`08 5 * * *`). Pushes that only change READMEs or the disk build
+workflow, script, or configuration do not trigger a container release.
+CI verifies the
 index for each base against the [upstream public key](.github/keys/ucore.pub)
 and builds from the verified platform digests on native amd64 and arm64
 runners. Both variants use the same
@@ -91,6 +93,19 @@ After both tests pass, CI promotes the tested digest and verifies the digest
 and signature for each release tag listed above. The hosted arm64 test runs in
 QEMU. Use the [AWS Graviton smoke test](#aws-graviton) to validate deployment
 on EC2.
+
+Use **Re-run failed jobs** in GitHub Actions after a transient CI failure,
+or select the specific job affected. Fix reproducible test or lint failures
+before running the checks again. For a release boot test, a job retry reuses
+the signed digest from the successful candidate job and re-evaluates
+publication after the test. An older build cannot replace a tag already
+pointing to a newer build. On a pull request, the boot test shares its job
+with the local container build, so a retry rebuilds that architecture.
+
+```sh
+gh run rerun RUN_ID --failed
+gh run rerun RUN_ID --job JOB_ID
+```
 
 ## Configure image signature verification
 
@@ -410,12 +425,21 @@ filesystem size of both formats and verifies QCOW2 integrity.
 [disk_config/iso.toml](disk_config/iso.toml) configures an interactive
 Anaconda installer. The ISO embeds the bootc image passed to the builder.
 
-The [Build disk images](.github/workflows/build-disk.yml) workflow defaults
-to the published `:latest` image on an amd64 runner. Select `minimal` on
-manual dispatch to use `:minimal`. The workflow runs on manual dispatch and
-on pull requests that touch the disk build files listed in the workflow.
-Pull request runs test the published tags for both variants and also build
-and verify RAW.
+The [Build disk images](.github/workflows/build-disk.yml) workflow runs
+independently of container releases and builds on amd64. On manual dispatch,
+choose `ucore` (the default, using `:latest`) or `minimal` (using `:minimal`).
+The workflow resolves and verifies the signed container digest once. All
+formats and individual job retries use that digest. Supply the optional
+`digest` input to rebuild from an exact signed image in the project registry.
+The installed system keeps the selected release tag for future bootc updates.
+Pull requests that change the listed disk build files build from both
+published variants and also build and verify RAW.
+
+```sh
+gh workflow run build-disk.yml --ref main -f variant=minimal -f digest=sha256:DIGEST
+```
+
+Replace `DIGEST` with the 64 hexadecimal digits from the release summary.
 Manual runs upload `zidenice-qcow2` and `zidenice-anaconda-iso` as separate
 GitHub Actions artifacts by default. Minimal runs use `zidenice-minimal-qcow2`
 and `zidenice-minimal-anaconda-iso`. With S3 enabled and the `S3_*` secrets
