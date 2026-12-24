@@ -262,6 +262,7 @@ jobs:
           LOCAL_IMAGE: localhost/${{ env.IMAGE_NAME }}:${{ env.STAGING_PREFIX }}build-${{ github.run_id }}-${{ matrix.arch }}
           ARCH: ${{ matrix.arch }}
           SMOKE_INSTALL_DEPS: '1'
+          SMOKE_CHECK_SYSUSERS_ORDER: '1'
           SMOKE_SERIAL_LOG: ${{ runner.temp }}/serial.log
         run: |
           podman save "$LOCAL_IMAGE" | sudo podman load
@@ -398,6 +399,7 @@ jobs:
           IMAGE: ${{ needs.candidate.outputs.image }}
           ARCH: ${{ matrix.arch }}
           SMOKE_INSTALL_DEPS: '1'
+          SMOKE_CHECK_SYSUSERS_ORDER: '1'
           SMOKE_SERIAL_LOG: ${{ runner.temp }}/serial.log
         run: |
           cosign verify --key cosign.pub "$IMAGE" > /dev/null

@@ -317,7 +317,10 @@ and use `--tag localhost/ubs_zidenice:minimal`.
 The PR and signed candidate checks boot a fresh bootc installation for each
 variant on amd64 and arm64. They check the requested RPMs, import the Python
 bindings used for Ansible management, and verify that the three observability
-services are installed, disabled and inactive. Both fresh-install and lifecycle
+services are installed, disabled and inactive. Both image variants give
+`systemd-nsresourced` 180 seconds for early boot and start `systemd-sysusers`
+after it. The CI fresh-install tests verify the effective timeout and the
+observed order. Both fresh-install and lifecycle
 tests check the automatic update policy and timers. In the disposable VM they
 stage a kernel argument change and cancel it, verifying that the reboot
 reminder appears and clears and the gauge changes from 0 to 1 and back to 0.
