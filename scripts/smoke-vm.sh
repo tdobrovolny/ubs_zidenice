@@ -108,6 +108,15 @@ smoke_guest() {
     smoke_ssh sudo bash -s -- "$@" < "$script_dir/smoke-runtime.sh"
 }
 
+smoke_updates() {
+    local login
+    smoke_ssh sudo bash -s < "$script_dir/smoke-updates.sh"
+    # A command session skips PAM's login banner. Request a real login shell.
+    login=$(timeout 60s ssh -S none -tt "${ssh_args[@]}" <<< 'exit')
+    grep -F 'Zidenice update staged.' <<< "$login"
+    smoke_ssh sudo bash -s -- cleanup < "$script_dir/smoke-updates.sh"
+}
+
 smoke_guest_agent() {
     smoke_ssh sudo systemctl start qemu-guest-agent.service
     python3 - "$workdir/qga.sock" <<'PY'

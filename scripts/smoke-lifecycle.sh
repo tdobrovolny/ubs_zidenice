@@ -96,6 +96,7 @@ if [[ -z "$previous" ]]; then
     assert_deployment staged "$candidate_digest"
     smoke_reboot
     assert_deployment booted "$candidate_digest"
+    smoke_updates
     smoke_guest "$engine" runtime
     smoke_guest "$engine" firewall-init
     smoke_guest_agent
@@ -117,6 +118,7 @@ else
     assert_deployment staged "$candidate_digest"
     smoke_reboot
     assert_deployment booted "$candidate_digest"
+    smoke_updates
     smoke_guest "$engine" runtime
     smoke_guest "$engine" volume-check
     smoke_guest "$engine" firewall-check

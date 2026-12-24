@@ -11,6 +11,17 @@ and the links compare the corresponding source revisions.
 
 - Document notable changes and check the changelog format in pre-commit and CI.
 
+## [20261224] - 2026-12-24
+
+### Added
+
+- Show a reboot reminder at interactive SSH login when an OSTree deployment
+  is staged. On hosts with Node Exporter enabled, expose the same state as
+  the `zidenice_update_staged` gauge. Both indicators clear when the staged
+  deployment is applied or canceled. [PR #35]
+- Verify automatic update staging, the SSH reminder, and the Node Exporter
+  gauge in fresh-install and lifecycle VM smoke tests. [PR #35]
+
 ## [minimal.20261223] - 2026-12-24
 
 ### Added
@@ -112,7 +123,8 @@ and the links compare the corresponding source revisions.
 
 - Set the default disk size to 10 GiB and schedule weekly image builds.
 
-[unreleased]: https://github.com/tdobrovolny/ubs_zidenice/compare/e350270...main
+[unreleased]: https://github.com/tdobrovolny/ubs_zidenice/compare/f848ea2...main
+[20261224]: https://github.com/tdobrovolny/ubs_zidenice/compare/e350270...f848ea2
 [minimal.20261223]: https://github.com/tdobrovolny/ubs_zidenice/compare/f87b878...e350270
 [20261222]: https://github.com/tdobrovolny/ubs_zidenice/compare/c14833a...f87b878
 [20261209]: https://github.com/tdobrovolny/ubs_zidenice/compare/68c4b36...c14833a
@@ -133,3 +145,4 @@ and the links compare the corresponding source revisions.
 [PR #28]: https://github.com/tdobrovolny/ubs_zidenice/pull/28
 [PR #33]: https://github.com/tdobrovolny/ubs_zidenice/pull/33
 [PR #34]: https://github.com/tdobrovolny/ubs_zidenice/pull/34
+[PR #35]: https://github.com/tdobrovolny/ubs_zidenice/pull/35
