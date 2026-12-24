@@ -30,6 +30,15 @@ systemctl --root=/ preset consul.service prometheus-node-exporter.service filebe
 # points into persistent /var, so provision the account and directory at boot.
 install -m 0644 "$build_dir/consul.sysusers.conf" /usr/lib/sysusers.d/zidenice-consul.conf
 install -m 0644 "$build_dir/consul.tmpfiles.conf" /usr/lib/tmpfiles.d/zidenice-consul.conf
+# Refresh once at boot and on staging or cancellation, including on upgraded hosts.
+units=/usr/lib/systemd/system
+install -m 0644 "$build_dir/zidenice-update-status.tmpfiles.conf" /usr/lib/tmpfiles.d/zidenice-update-status.conf
+install -m 0755 "$build_dir/zidenice-update-status.sh" /usr/libexec/zidenice-update-status
+for suffix in service path; do
+    unit=zidenice-update-status.$suffix
+    install -m 0644 "$build_dir/$unit" "$units/"
+    ln -s "../$unit" "$units/multi-user.target.wants/$unit"
+done
 rpm_inventory > "$inventory_dir/installed"
 # DNF can satisfy a requested name with another package, as with iotop-c.
 rpm -q --whatprovides --queryformat '%{NAME}.%{ARCH}\n' -- "${rpm_packages[@]}" > "$inventory_dir/requested"

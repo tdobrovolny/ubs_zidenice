@@ -58,6 +58,48 @@ start it and explicitly opt in to starting it on future boots.
 Consul's default data directory, `/opt/consul`, is provisioned in persistent
 `/var` at boot.
 
+## Automatic updates and manual reboots
+
+Both variants inherit uCore's `AutomaticUpdatePolicy=stage`. On a host
+tracking `:latest` or `:minimal`, `rpm-ostreed-automatic.timer` checks for
+updates one hour after boot and one day after each check finishes. A pinned
+digest or dated tag does not follow new releases. The updater downloads
+and stages the image while the current deployment keeps running. It does
+not request a reboot. The next normal reboot activates the staged image.
+
+Check the effective policy, booted deployment (marked with a dot), pending
+deployment and last automatic check with:
+
+```sh
+rpm-ostree status
+systemctl list-timers rpm-ostreed-automatic.timer
+journalctl -u rpm-ostreed-automatic.service -n 20
+```
+
+Expect `AutomaticUpdates: stage` and an active timer. Keep Zincati and
+`bootc-fetch-apply-updates.timer` disabled to avoid automatic restarts.
+When ready, run `sudo systemctl reboot`, then verify the booted version
+with `rpm-ostree status`.
+
+At boot, `zidenice-update-status.service` checks for the OSTree marker
+`/run/ostree/staged-deployment` and refreshes two local indicators.
+`zidenice-update-status.path` triggers the same check when the marker
+changes. This includes manually staged changes. A previous deployment
+kept for rollback alone does not trigger a reminder.
+
+- New interactive SSH connections using PAM's message of the day show a
+  manual reboot reminder while a deployment is staged. Sessions reusing
+  an existing SSH connection can skip this message.
+- Node Exporter's default textfile collector reads
+  `/var/lib/prometheus/node-exporter/zidenice-update.prom`. The gauge
+  `zidenice_update_staged` is `1` while staged and `0` otherwise.
+  Enable Node Exporter as described above to expose it. If you override the
+  textfile directories, keep `/var/lib/prometheus/node-exporter` in the list.
+
+If an indicator looks stale, inspect
+`journalctl -u zidenice-update-status.service` and compare with
+`rpm-ostree status`.
+
 ## Container image releases
 
 The [Build container image](.github/workflows/build.yml) workflow runs on pull
@@ -174,8 +216,9 @@ sudo bootc switch --enforce-container-sigpolicy \
   sudo bootc status
 ```
 
-Reboot into the staged deployment and confirm that it tracks the chosen tag. Use
-`sudo bootc upgrade` for subsequent updates. See the
+Reboot into the staged deployment and confirm that it tracks the chosen tag.
+Check [automatic updates](#automatic-updates-and-manual-reboots) or run
+`sudo bootc upgrade` to stage an update manually. See the
 [bootc upgrade and rollback guide](https://bootc.dev/bootc/upgrades.html).
 
 ## AWS Graviton
@@ -271,8 +314,13 @@ and use `--tag localhost/ubs_zidenice:minimal`.
 The PR and signed candidate checks boot a fresh bootc installation for each
 variant on amd64 and arm64. They check the requested RPMs, import the Python
 bindings used for Ansible management, and verify that the three observability
-services are installed, disabled and inactive. They exercise Docker with
-Docker Compose and Podman with `podman-compose` on each variant.
+services are installed, disabled and inactive. Both fresh-install and lifecycle
+tests check the automatic update policy and timers. In the disposable VM they
+stage a kernel argument change and cancel it, verifying that the reboot
+reminder appears and clears and the gauge changes from 0 to 1 and back to 0.
+They check a fresh interactive SSH login and scrape Node Exporter on
+loopback. They exercise Docker with Docker Compose and Podman with
+`podman-compose` on each variant.
 For each engine, they run the engine and Compose version commands, engine
 info, a direct Alpine container, and an Alpine Compose service. Both launch
 paths must print the expected message. The VM also checks SELinux enforcing

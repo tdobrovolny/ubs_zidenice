@@ -1,0 +1,8 @@
+[Unit]
+Description=Report staged Zidenice updates to SSH users and Node Exporter
+ConditionPathExists=/run/ostree-booted
+Before=prometheus-node-exporter.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/zidenice-update-status

@@ -1,0 +1,6 @@
+[Unit]
+Description=Watch for changes to the staged OSTree deployment
+ConditionPathExists=/run/ostree-booted
+
+[Path]
+PathChanged=/run/ostree/staged-deployment
