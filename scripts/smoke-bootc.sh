@@ -84,6 +84,27 @@ sudo podman run --rm --privileged --pid=host --ipc=host \
     --karg=ignition.platform.id=qemu \
     --karg=systemd.default_device_timeout_sec=300s \
     --karg="console=$console,115200n8" /target
+if [[ ${SMOKE_BOOT_ONLY:-0} == 1 && ${SMOKE_BOOT_PROFILE:-default} != default ]]; then
+    sudo bash -euo pipefail -s -- "$target" "$SMOKE_BOOT_PROFILE" <<'EOF'
+target=$1
+profile=$2
+shopt -s nullglob
+deployments=("$target"/ostree/deploy/*/deploy/*.0/etc)
+if (( ${#deployments[@]} != 1 )); then
+    echo 'Expected one deployment on the fresh diagnostic disk.' >&2
+    exit 1
+fi
+unit_dir="${deployments[0]}/systemd/system"
+case "$profile" in
+    both-180) sysusers_override=$'[Service]\nTimeoutStartSec=180s' ;;
+    ordered-180) sysusers_override=$'[Unit]\nAfter=systemd-nsresourced.service' ;;
+    *) printf 'Unknown diagnostic boot profile: %s\n' "$profile" >&2; exit 2 ;;
+esac
+mkdir -p "$unit_dir"/{systemd-nsresourced,systemd-sysusers}.service.d
+printf '[Service]\nTimeoutStartSec=180s\n' > "$unit_dir/systemd-nsresourced.service.d/90-smoke-boot.conf"
+printf '%s\n' "$sysusers_override" > "$unit_dir/systemd-sysusers.service.d/90-smoke-boot.conf"
+EOF
+fi
 detach_disk
 
 smoke_vm_start "$disk" raw root
@@ -93,7 +114,13 @@ if [[ ${SMOKE_BOOT_ONLY:-0} == 1 ]]; then
         .status.booted.image.image.image == $image and
         .status.booted.image.architecture == $arch
     '
+    smoke_ssh systemctl show -p Id -p After -p Before -p Result -p ActiveState \
+        -p TimeoutStartUSec -p InactiveExitTimestampMonotonic -p ActiveEnterTimestampMonotonic \
+        systemd-nsresourced.service systemd-sysusers.service
     smoke_ssh journalctl -b -u systemd-nsresourced.service -u systemd-sysusers.service --no-pager -o short-monotonic
+    for unit in systemd-nsresourced.service systemd-sysusers.service; do
+        smoke_ssh systemctl is-active "$unit"
+    done
     exit 0
 fi
 smoke_ssh bootc status --json | jq -e '.status.booted.image.imageDigest | startswith("sha256:")'

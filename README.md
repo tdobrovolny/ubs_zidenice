@@ -358,6 +358,12 @@ Use differences between consecutive samples to compare time spent on CPU
 with wall-clock time. On success the job also prints the guest journal
 for `systemd-nsresourced` and `systemd-sysusers`.
 
+Use `-f arm64_boot_profile=both-180` to give both services a 180-second
+start timeout, or `-f arm64_boot_profile=ordered-180` to give only
+`systemd-nsresourced` 180 seconds and order `systemd-sysusers` after it.
+The profiles add drop-ins to the freshly installed diagnostic disk.
+The job prints the effective limits and ordering and checks both services.
+
 Run the same fresh-install test locally from the repository root. It needs
 QEMU with UEFI firmware, `jq`, Python 3, OpenSSH, and root access for Podman,
 loop devices and filesystem tools (`sfdisk`, `mkfs.vfat`, `mkfs.ext4`,

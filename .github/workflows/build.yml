@@ -20,6 +20,14 @@ on:
       arm64_boot_digest:
         description: Test a signed GHCR candidate by digest on ARM64 without publishing
         type: string
+      arm64_boot_profile:
+        description: Configure systemd start limits on the diagnostic disk
+        type: choice
+        default: default
+        options:
+          - default
+          - both-180
+          - ordered-180
       publish_graviton_test:
         description: Publish Graviton test tags instead of release tags
         type: boolean
@@ -80,6 +88,7 @@ jobs:
           REPOSITORY: ${{ github.repository }}
           SMOKE_INSTALL_DEPS: '1'
           SMOKE_BOOT_ONLY: '1'
+          SMOKE_BOOT_PROFILE: ${{ inputs.arm64_boot_profile }}
           SMOKE_BOOT_TIMEOUT: '900'
           SMOKE_BOOT_METRICS: ${{ runner.temp }}/boot-metrics.csv
           SMOKE_SERIAL_LOG: ${{ runner.temp }}/serial.log
@@ -90,7 +99,7 @@ jobs:
           fi
           repository="ghcr.io/${REPOSITORY,,}"
           image="$repository@$DIGEST"
-          printf 'Testing %s\n' "$image"
+          printf 'Testing %s with profile %s\n' "$image" "$SMOKE_BOOT_PROFILE"
           cosign verify --key cosign.pub "$image" > /dev/null
           sudo bash scripts/configure-image-trust.sh /etc/containers "$repository"
           sudo podman pull "$image"

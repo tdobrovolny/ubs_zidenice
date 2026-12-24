@@ -12,6 +12,8 @@ and the links compare the corresponding source revisions.
 - Document notable changes and check the changelog format in pre-commit and CI.
 - Allow a standalone ARM64 boot check of a signed candidate digest with a
   900-second SSH timeout, runner CPU measurements, and the full serial console.
+- Add diagnostic profiles to compare systemd startup timeouts and ordering
+  on a temporary ARM64 boot disk.
 
 ## [20261224] - 2026-12-24
 
