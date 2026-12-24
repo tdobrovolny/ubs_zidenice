@@ -4,6 +4,8 @@ Use the [README](README.md) for the project overview, build and deployment
 instructions, and [local lint commands](README.md#lint-and-pre-commit-checks).
 When changing behavior, update the corresponding README section against the
 actual scripts or workflows.
+Follow [Maintaining the changelog](README.md#maintaining-the-changelog) and
+record notable changes in `CHANGELOG.md` in the same pull request.
 
 1. Fetch the current `origin/main` and make changes on a separate branch.
    Preserve existing user changes.
