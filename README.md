@@ -360,7 +360,8 @@ for `systemd-nsresourced` and `systemd-sysusers`.
 
 Use `-f arm64_boot_profile=both-180` to give both services a 180-second
 start timeout, or `-f arm64_boot_profile=ordered-180` to give only
-`systemd-nsresourced` 180 seconds and order `systemd-sysusers` after it.
+`systemd-nsresourced` 180 seconds and have `systemd-sysusers` pull it in
+and wait for its start job to finish.
 The profiles add drop-ins to the freshly installed diagnostic disk.
 The job prints the effective limits and ordering and checks both services.
 

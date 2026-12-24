@@ -97,7 +97,7 @@ fi
 unit_dir="${deployments[0]}/systemd/system"
 case "$profile" in
     both-180) sysusers_override=$'[Service]\nTimeoutStartSec=180s' ;;
-    ordered-180) sysusers_override=$'[Unit]\nAfter=systemd-nsresourced.service' ;;
+    ordered-180) sysusers_override=$'[Unit]\nWants=systemd-nsresourced.service\nAfter=systemd-nsresourced.service' ;;
     *) printf 'Unknown diagnostic boot profile: %s\n' "$profile" >&2; exit 2 ;;
 esac
 mkdir -p "$unit_dir"/{systemd-nsresourced,systemd-sysusers}.service.d
@@ -114,7 +114,7 @@ if [[ ${SMOKE_BOOT_ONLY:-0} == 1 ]]; then
         .status.booted.image.image.image == $image and
         .status.booted.image.architecture == $arch
     '
-    smoke_ssh systemctl show -p Id -p After -p Before -p Result -p ActiveState \
+    smoke_ssh systemctl show -p Id -p Wants -p After -p Before -p Result -p ActiveState \
         -p TimeoutStartUSec -p InactiveExitTimestampMonotonic -p ActiveEnterTimestampMonotonic \
         systemd-nsresourced.service systemd-sysusers.service
     smoke_ssh journalctl -b -u systemd-nsresourced.service -u systemd-sysusers.service --no-pager -o short-monotonic
