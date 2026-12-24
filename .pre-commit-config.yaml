@@ -30,6 +30,14 @@ repos:
 
   - repo: local
     hooks:
+      - id: check-changelog
+        name: Check Keep a Changelog format
+        entry: python3 .github/scripts/check-changelog.py
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-commit]
+
       - id: check-whitespace
         name: Check line endings and trailing whitespace
         entry: python3 .github/scripts/check-whitespace.py --

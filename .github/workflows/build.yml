@@ -11,6 +11,7 @@ on:
       - main
     paths-ignore:
       - '**/README.md'
+      - 'CHANGELOG.md'
       - '.github/workflows/build-disk.yml'
       - 'disk_config/**'
       - 'scripts/build-disk.sh'

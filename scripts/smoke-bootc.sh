@@ -88,6 +88,23 @@ detach_disk
 
 smoke_vm_start "$disk" raw root
 smoke_wait_boot
+if [[ ${SMOKE_CHECK_SYSUSERS_ORDER:-0} == 1 ]]; then
+    smoke_ssh bash -s <<'EOF'
+set -eu
+export LC_ALL=C
+nsresourced=systemd-nsresourced.service
+sysusers=systemd-sysusers.service
+systemctl show -p Id -p Result -p TimeoutStartUSec -p Wants -p After \
+    -p ActiveEnterTimestampMonotonic -p InactiveExitTimestampMonotonic "$nsresourced" "$sysusers"
+systemctl is-active "$nsresourced"
+systemctl is-active "$sysusers"
+test "$(systemctl show -p TimeoutStartUSec --value "$nsresourced")" = 3min
+ns_ready=$(systemctl show -p ActiveEnterTimestampMonotonic --value "$nsresourced")
+sysusers_start=$(systemctl show -p InactiveExitTimestampMonotonic --value "$sysusers")
+test "$ns_ready" -gt 0
+test "$sysusers_start" -ge "$ns_ready"
+EOF
+fi
 smoke_ssh bootc status --json | jq -e '.status.booted.image.imageDigest | startswith("sha256:")'
 smoke_ssh "rpm -q --whatprovides --$packages_to_check"
 smoke_ssh "/usr/bin/python3 -c 'import cryptography, firewall, requests, selinux'"

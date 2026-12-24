@@ -17,6 +17,8 @@ an existing host, check whether it uses packages that uCore adds to the
 Minimal base, such as ZFS, Samba, or NFS tooling. See
 [Choosing an upstream image](https://projectucore.org/docs/images/).
 
+See the [changelog](CHANGELOG.md) for notable changes by release.
+
 ## Image customizations
 
 - Installs `duplicity` for backups, `btop`, `htop`, and `iotop` for monitoring,
@@ -104,8 +106,9 @@ If an indicator looks stale, inspect
 
 The [Build container image](.github/workflows/build.yml) workflow runs on pull
 requests targeting `main`, pushes to `main`, manual dispatches, and daily at
-05:08 UTC (`08 5 * * *`). Pushes that only change READMEs or the disk build
-workflow, script, or configuration do not trigger a container release.
+05:08 UTC (`08 5 * * *`). Changes limited to READMEs, the changelog, or the
+disk build workflow, script, and configuration are excluded from the push
+trigger for container releases.
 CI verifies the
 index for each base against the [upstream public key](.github/keys/ucore.pub)
 and builds from the verified platform digests on native amd64 and arm64
@@ -316,7 +319,10 @@ and use `--tag localhost/ubs_zidenice:minimal`.
 The PR and signed candidate checks boot a fresh bootc installation for each
 variant on amd64 and arm64. They check the requested RPMs, import the Python
 bindings used for Ansible management, and verify that the three observability
-services are installed, disabled and inactive. Both fresh-install and lifecycle
+services are installed, disabled and inactive. Both image variants give
+`systemd-nsresourced` 180 seconds for early boot and start `systemd-sysusers`
+after it. The CI fresh-install tests verify the effective timeout and the
+observed order. Both fresh-install and lifecycle
 tests check the automatic update policy and timers. In the disposable VM they
 stage a kernel argument change and cancel it, verifying that the reboot
 reminder appears and clears and the gauge changes from 0 to 1 and back to 0.
@@ -407,9 +413,10 @@ tracked files on pull requests and pushes to `main`. The first run downloads
 the managed hooks. The Renovate check also fetches its JSON schema.
 
 The checks cover YAML, JSON, TOML, Markdown, the Renovate JSON5 config, GitHub
-Actions workflows, shell scripts, and Justfiles. They also flag merge conflict
-markers, large files, private keys, and likely credentials. Local credential
-files such as `cosign.key` are rejected by filename.
+Actions workflows, shell scripts, Justfiles, and the changelog format. They
+also flag merge conflict markers, large files, private keys, and likely
+credentials. Local credential files such as `cosign.key` are rejected by
+filename.
 
 To normalize line endings to LF, remove trailing whitespace, and fix final
 newlines, run the manual hook:
@@ -432,6 +439,30 @@ prek run --all-files
 Review the changed revisions before committing. If an updated public commit
 SHA is flagged by Detect Secrets, verify it against the upstream release and
 restore the inline `# pragma: allowlist secret` comment on that revision.
+
+## Maintaining the changelog
+
+Update [CHANGELOG.md](CHANGELOG.md) in the same pull request as any notable
+change to the images, deployment, compatibility, security, or operator
+workflow. Write a short entry under `Unreleased` that describes the effect
+for users or maintainers. Group entries under the applicable
+[Keep a Changelog 1.1.0 categories](https://keepachangelog.com/en/1.1.0/)
+(`Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, `Security`). Omit empty
+categories, routine dependency bumps, and internal changes without an
+observable effect.
+
+When recording a release, verify the published dated image tag and its source
+revision. Move the entries included in that revision into a new section
+immediately below `Unreleased`. Use the `YYYYMMDD` tag (or `minimal.YYYYMMDD`
+for a Minimal-only milestone) and the UTC publication date in `YYYY-MM-DD`
+format. Update the reference links to compare source revisions and point
+`Unreleased` from the last recorded revision to `main`. A scheduled rebuild
+without notable project changes needs no new section.
+
+Run `prek run check-changelog --all-files` to check headings, release dates
+and order, categories, and release reference links. GitHub Actions runs the
+same hook in [Lint](.github/workflows/lint.yml). Review the presence and
+wording of entries as part of the pull request review.
 
 ## Disk images
 
