@@ -107,9 +107,13 @@ if [[ ! -s "$staging/$artifact" ]]; then
     printf 'Image Builder did not produce %s\n' "$artifact" >&2
     exit 1
 fi
-mkdir -p -- "$(dirname -- "$output/$artifact")"
+destination="$output/$artifact"
+if [[ $format != anaconda-iso ]]; then
+    destination="$output/disk-$root_fs.$format"
+fi
+mkdir -p -- "$(dirname -- "$destination")"
 sudo chown -- "$(id -u):$(id -g)" "$staging/$artifact"
-mv -fT -- "$staging/$artifact" "$output/$artifact"
+mv -fT -- "$staging/$artifact" "$destination"
 if [[ $format == anaconda-iso && -f "$staging/manifest-anaconda-iso.json" ]]; then
     mv -fT -- "$staging/manifest-anaconda-iso.json" "$output/manifest-anaconda-iso.json"
 fi

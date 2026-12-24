@@ -279,7 +279,7 @@ jobs:
             output=$(mktemp -d)
             bash scripts/build-disk.sh "$format" "$LOCAL_IMAGE" "$output"
             SMOKE_SERIAL_LOG="${{ runner.temp }}/serial-btrfs-$format.log" \
-              bash scripts/smoke-disk-ignition.sh "$output/disk.$format" "$format" amd64 "$LOCAL_IMAGE"
+              bash scripts/smoke-disk-ignition.sh "$output/disk-$ROOT_FS.$format" "$format" amd64 "$LOCAL_IMAGE"
             rm -rf -- "$output"
           done
 

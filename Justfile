@@ -128,9 +128,14 @@ build-iso target_image=("localhost/" + image_name) tag=default_tag: (_build-disk
 _disk-path tag $type:
     #!/usr/bin/env bash
     root="{{ if tag == 'minimal' { 'output/minimal' } else { 'output' } }}"
+    root_fs=${ROOT_FS:-xfs}
+    if [[ $type != iso && $root_fs != xfs && $root_fs != btrfs ]]; then
+        printf 'Unsupported ROOT_FS: %s (expected xfs or btrfs)\n' "$root_fs" >&2
+        exit 2
+    fi
     case "$type" in
-        qcow2) printf '%s/qcow2/disk.qcow2\n' "$root" ;;
-        raw) printf '%s/image/disk.raw\n' "$root" ;;
+        qcow2) printf '%s/qcow2/disk-%s.qcow2\n' "$root" "$root_fs" ;;
+        raw) printf '%s/image/disk-%s.raw\n' "$root" "$root_fs" ;;
         iso) printf '%s/bootiso/install.iso\n' "$root" ;;
         *) echo "Expected disk type qcow2, raw, or iso." >&2; exit 2 ;;
     esac

@@ -491,8 +491,10 @@ just build-iso ghcr.io/tdobrovolny/ubs_zidenice minimal
 
 | Format | `latest` output | `minimal` output |
 | --- | --- | --- |
-| QCOW2 | `output/qcow2/disk.qcow2` | `output/minimal/qcow2/disk.qcow2` |
-| RAW | `output/image/disk.raw` | `output/minimal/image/disk.raw` |
+| QCOW2 (XFS) | `output/qcow2/disk-xfs.qcow2` | `output/minimal/qcow2/disk-xfs.qcow2` |
+| QCOW2 (Btrfs) | `output/qcow2/disk-btrfs.qcow2` | `output/minimal/qcow2/disk-btrfs.qcow2` |
+| RAW (XFS) | `output/image/disk-xfs.raw` | `output/minimal/image/disk-xfs.raw` |
+| RAW (Btrfs) | `output/image/disk-btrfs.raw` | `output/minimal/image/disk-btrfs.raw` |
 | Anaconda ISO | `output/bootiso/install.iso` | `output/minimal/bootiso/install.iso` |
 
 The `rebuild-qcow2` and `rebuild-raw` recipes also accept the local image and
@@ -505,11 +507,21 @@ is at least 10 GiB and uses XFS by default. The boot partition uses ext4.
 To build with Btrfs, set `ROOT_FS=btrfs` and use a Zidenice container image
 that includes the Btrfs layout. The build host needs Btrfs kernel support
 and `btrfs-progs`. Building Btrfs QCOW2 also needs `qemu-img`. The disk
-recipes write to the same output paths for either root filesystem.
+recipes include the filesystem in the filename so both builds can share
+the output directory. Set the same `ROOT_FS` when using a VM recipe.
 
 ```sh
 ROOT_FS=btrfs just build-qcow2
 ROOT_FS=btrfs just build-raw localhost/ubs_zidenice minimal
+```
+
+To build both filesystems in both disk formats for the default tag, run
+
+```sh
+for fs in xfs btrfs; do
+  ROOT_FS=$fs just build-qcow2
+  ROOT_FS=$fs just build-raw
+done
 ```
 
 CI checks QCOW2 integrity and boots both disk formats with XFS and Btrfs to
@@ -534,14 +546,15 @@ following example uses libvirt and a QCOW2 overlay on an amd64 host.
 
 ```sh
 qemu-img create -f qcow2 -F qcow2 \
-  -b "$PWD/output/qcow2/disk.qcow2" zidenice-vm.qcow2
+  -b "$PWD/output/qcow2/disk-xfs.qcow2" zidenice-vm.qcow2
 virt-install --name zidenice --memory 4096 --vcpus 4 --boot uefi \
   --osinfo detect=on,require=off --import \
   --disk "$PWD/zidenice-vm.qcow2,format=qcow2" \
   --qemu-commandline="-fw_cfg name=opt/com.coreos/config,file=$PWD/config.ign"
 ```
 
-For RAW, use `-F raw` and `output/image/disk.raw` as the base for the overlay.
+Use the corresponding `disk-btrfs.qcow2` for Btrfs. For RAW, use `-F raw`
+and the corresponding disk in `output/image` as the base for the overlay.
 After SSH login, run `sudo bootc status` to see which image booted and which
 repository it tracks.
 
@@ -554,7 +567,7 @@ because it has no Fedora CoreOS detached signature.
 
 ```sh
 sudo coreos-installer install --insecure \
-  --image-file output/image/disk.raw --ignition-file config.ign \
+  --image-file output/image/disk-xfs.raw --ignition-file config.ign \
   /dev/disk/by-id/TARGET
 ```
 
@@ -577,8 +590,8 @@ gh workflow run build-disk.yml --ref main -f variant=minimal -f digest=sha256:DI
 ```
 
 Replace `DIGEST` with the 64 hexadecimal digits from the release summary.
-Manual runs upload `zidenice-qcow2` and `zidenice-anaconda-iso` as separate
-GitHub Actions artifacts by default. Minimal runs use `zidenice-minimal-qcow2`
+Manual runs upload `zidenice-qcow2-xfs` and `zidenice-anaconda-iso` as separate
+GitHub Actions artifacts by default. Minimal runs use `zidenice-minimal-qcow2-xfs`
 and `zidenice-minimal-anaconda-iso`. With S3 enabled and the `S3_*` secrets
 configured, manual runs upload the outputs to the configured bucket. Minimal
 outputs go under the `minimal/` prefix.
