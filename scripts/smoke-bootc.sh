@@ -100,9 +100,12 @@ case "$profile" in
     ordered-180) sysusers_override=$'[Unit]\nWants=systemd-nsresourced.service\nAfter=systemd-nsresourced.service' ;;
     *) printf 'Unknown diagnostic boot profile: %s\n' "$profile" >&2; exit 2 ;;
 esac
+# bootc finalizes the installation by remounting the filesystems read-only.
+mount -o remount,rw "$target"
 mkdir -p "$unit_dir"/{systemd-nsresourced,systemd-sysusers}.service.d
 printf '[Service]\nTimeoutStartSec=180s\n' > "$unit_dir/systemd-nsresourced.service.d/90-smoke-boot.conf"
 printf '%s\n' "$sysusers_override" > "$unit_dir/systemd-sysusers.service.d/90-smoke-boot.conf"
+mount -o remount,ro "$target"
 EOF
 fi
 detach_disk
