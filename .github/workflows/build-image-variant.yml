@@ -185,8 +185,8 @@ jobs:
             (needs.check_rpms_amd64.outputs.updates_available == 'true' ||
              needs.check_rpms_arm64.outputs.updates_available == 'true'))) }}
     runs-on: ${{ matrix.runner }}
-    # Allow for slow RPM mirrors and the pull request boot test in the same job.
-    timeout-minutes: 45
+    # The amd64 PR job also builds, boots and reboots two Btrfs disks under QEMU.
+    timeout-minutes: ${{ github.event_name == 'pull_request' && matrix.arch == 'amd64' && 60 || 45 }}
     strategy:
       fail-fast: false
       matrix:
