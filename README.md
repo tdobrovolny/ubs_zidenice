@@ -500,10 +500,21 @@ tag and rebuild the selected container first. Build the ISO from GHCR when
 installing hosts that should use the registry for updates.
 
 QCOW2 and RAW use [disk_config/disk.toml](disk_config/disk.toml) with the
-CoreOS partition layout, including an XFS root partition of at least 10 GiB
-and an ext4 boot partition. Ignition relies on this layout and its labels
-during early boot. CI verifies QCOW2 integrity and boots both disk formats
-to check the root partition, provisioning and the following reboot.
+CoreOS partition layout and its labels for early boot. The root partition
+is at least 10 GiB and uses XFS by default. The boot partition uses ext4.
+To build with Btrfs, set `ROOT_FS=btrfs` and use a Zidenice container image
+that includes the Btrfs layout. The disk recipes write to the same output
+paths for either root filesystem.
+
+```sh
+ROOT_FS=btrfs just build-qcow2
+ROOT_FS=btrfs just build-raw localhost/ubs_zidenice minimal
+```
+
+CI checks QCOW2 integrity and boots both disk formats with XFS and Btrfs to
+verify provisioning and the following reboot. The Btrfs tests use the
+container built from the pull request for both Zidenice variants.
+
 [disk_config/iso.toml](disk_config/iso.toml) configures an interactive
 Anaconda installer. The ISO embeds the bootc image passed to the builder.
 

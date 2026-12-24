@@ -9,6 +9,11 @@ fi
 format=$1
 image=$2
 output=$3
+root_fs=${ROOT_FS:-xfs}
+if [[ $format != anaconda-iso && $root_fs != xfs && $root_fs != btrfs ]]; then
+    printf 'Unsupported ROOT_FS: %s (expected xfs or btrfs)\n' "$root_fs" >&2
+    exit 2
+fi
 script_dir=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 builder=ghcr.io/osbuild/image-builder-cli@sha256:9dc78be72c51ab332f6cc9407246de3b7cbcc09f90ac4782a38c5a0a7ce72e60 # pragma: allowlist secret
 
@@ -48,15 +53,22 @@ else
         qemu|metal) ;;
         *) printf 'Unsupported Ignition platform: %s\n' "$ignition_platform" >&2; exit 2 ;;
     esac
+    kernel_args="ignition.platform.id=$ignition_platform"
+    layout_args=()
+    if [[ $root_fs == btrfs ]]; then
+        layout_args=(--bootc-variant btrfs)
+        # CoreOS' default first-boot mount targets the top-level filesystem.
+        kernel_args+=' root=LABEL=root rootflags=subvol=root'
+    fi
     blueprint="$staging/blueprint.toml"
-    sed "s/ignition.platform.id=qemu/ignition.platform.id=$ignition_platform/" \
+    sed "s/ignition.platform.id=qemu/$kernel_args/" \
         "$script_dir/../disk_config/disk.toml" > "$blueprint"
     # This builder warns about the filesystem minimum even though it applies it
     # to the source image's partition table.
     sudo podman run "${podman_args[@]}" \
         --volume "$blueprint:/blueprint.toml:ro" \
         "$builder" build --blueprint /blueprint.toml --ignore-warnings \
-        --bootc-ref "$image" \
+        --bootc-ref "$image" "${layout_args[@]}" \
         --output-dir /output --output-name disk "$format"
     artifact="disk.$format"
 fi

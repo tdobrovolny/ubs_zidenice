@@ -9,6 +9,7 @@ disk=$(realpath -- "$1")
 format=$2
 arch=$3
 expected_image=$4
+expected_fs=${ROOT_FS:-xfs}
 
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck disable=SC1091
@@ -53,9 +54,12 @@ assert_booted_image() {
 }
 
 assert_booted_image
-[[ $(smoke_ssh findmnt -n -o FSTYPE --mountpoint /sysroot) == xfs ]]
+[[ $(smoke_ssh findmnt -n -o FSTYPE --mountpoint /sysroot) == "$expected_fs" ]]
+if [[ $expected_fs == btrfs ]]; then
+    [[ $(smoke_ssh findmnt -n -o FSROOT --mountpoint /sysroot) == /root ]]
+fi
 # shellcheck disable=SC2016 # Resolve the root device in the guest.
-root_bytes=$(smoke_ssh 'sudo blockdev --getsize64 "$(findmnt -n -o SOURCE --mountpoint /sysroot)"')
+root_bytes=$(smoke_ssh 'sudo blockdev --getsize64 "$(findmnt -nv -o SOURCE --mountpoint /sysroot)"')
 printf 'Root partition size: %s bytes\n' "$root_bytes"
 test "$root_bytes" -ge $((10 * 1024 ** 3))
 [[ $(smoke_ssh cat /etc/zidenice-ignition-smoke) == provisioned ]]

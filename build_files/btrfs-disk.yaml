@@ -1,0 +1,37 @@
+# CoreOS first boot locates these partitions by their labels.
+mount_configuration: none
+partition_table:
+  type: gpt
+  extra_padding: 1031168
+  policy:
+    grow_root_to_fill_disk: false
+  partitions:
+    - label: BIOS-BOOT
+      size: 1 MiB
+      bootable: true
+      type: 21686148-6449-6E6F-744E-656564454649
+    - label: EFI-SYSTEM
+      size: 127 MiB
+      type: C12A7328-F81F-11D2-BA4B-00A0C93EC93B
+      payload_type: filesystem
+      payload:
+        type: vfat
+        label: EFI-SYSTEM
+        mountpoint: /boot/efi
+    - label: boot
+      size: 384 MiB
+      type: BC13C2FF-59E6-4262-A352-B275FD6F7172
+      payload_type: filesystem
+      payload:
+        type: ext4
+        label: boot
+        mountpoint: /boot
+    - label: root
+      size: 10 GiB
+      type: 0FC63DAF-8483-4772-8E79-3D69D8477DE4
+      payload_type: btrfs
+      payload:
+        label: root
+        subvolumes:
+          - name: root
+            mountpoint: /
