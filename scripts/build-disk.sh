@@ -43,10 +43,20 @@ if [[ $format == anaconda-iso ]]; then
         --output /output --chown "$(id -u):$(id -g)" "$image"
     artifact=bootiso/install.iso
 else
+    ignition_platform=${IGNITION_PLATFORM:-qemu}
+    case "$ignition_platform" in
+        qemu|metal) ;;
+        *) printf 'Unsupported Ignition platform: %s\n' "$ignition_platform" >&2; exit 2 ;;
+    esac
+    blueprint="$staging/blueprint.toml"
+    sed "s/ignition.platform.id=qemu/ignition.platform.id=$ignition_platform/" \
+        "$script_dir/../disk_config/disk.toml" > "$blueprint"
+    # This builder warns about the filesystem minimum even though it applies it
+    # to the source image's partition table.
     sudo podman run "${podman_args[@]}" \
-        --volume "$script_dir/../disk_config/disk.toml:/blueprint.toml:ro" \
-        "$builder" build --blueprint /blueprint.toml \
-        --bootc-ref "$image" --bootc-default-fs btrfs \
+        --volume "$blueprint:/blueprint.toml:ro" \
+        "$builder" build --blueprint /blueprint.toml --ignore-warnings \
+        --bootc-ref "$image" \
         --output-dir /output --output-name disk "$format"
     artifact="disk.$format"
 fi

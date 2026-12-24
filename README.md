@@ -197,6 +197,8 @@ and [uCore rebasing guide](https://projectucore.org/docs/rebasing/).
 
 ## Switch an existing bootc system
 
+For a fresh installation, see [Boot directly with Ignition](#boot-directly-with-ignition).
+
 After configuring trust and verifying the digest, set `image` on the target host
 to the printed `ghcr.io/tdobrovolny/ubs_zidenice@sha256:…` reference and stage it.
 
@@ -439,7 +441,8 @@ the unified Image Builder CLI pinned by digest. Anaconda ISO uses its
 and downloads the installer packages with OSBuild's curl source. Set
 `BIB_IMAGE` to override the ISO builder locally. QCOW2 and RAW default to the
 locally built image above. Use the published image to build an ISO that
-tracks updates from GHCR after installation.
+tracks updates from GHCR after installation. To build a local disk that tracks
+GHCR, pull the published tag into rootful Podman and pass it to the disk recipe.
 
 ```sh
 just build-qcow2
@@ -463,15 +466,58 @@ just build-iso ghcr.io/tdobrovolny/ubs_zidenice minimal
 
 The `rebuild-qcow2` and `rebuild-raw` recipes also accept the local image and
 tag and rebuild the selected container first. Build the ISO from GHCR when
-installing hosts that should use the registry for updates. To run the local
-Minimal QCOW2, use `just run-vm-qcow2 localhost/ubs_zidenice minimal` or
-`just spawn-vm 0 qcow2 6G localhost/ubs_zidenice minimal`.
+installing hosts that should use the registry for updates.
 
-QCOW2 and RAW use [disk_config/disk.toml](disk_config/disk.toml) with a Btrfs
-root subvolume on a partition of at least 10 GiB. CI checks the actual Btrfs
-filesystem size of both formats and verifies QCOW2 integrity.
+QCOW2 and RAW use [disk_config/disk.toml](disk_config/disk.toml) with the
+CoreOS partition layout, including an XFS root partition of at least 10 GiB
+and an ext4 boot partition. Ignition relies on this layout and its labels
+during early boot. CI verifies QCOW2 integrity and boots both disk formats
+to check the root partition, provisioning and the following reboot.
 [disk_config/iso.toml](disk_config/iso.toml) configures an interactive
 Anaconda installer. The ISO embeds the bootc image passed to the builder.
+
+### Boot directly with Ignition
+
+QCOW2 and RAW boot straight into the selected Zidenice variant. On the first
+boot, GRUB enables Ignition using a marker in the boot partition. CoreOS
+removes the marker after provisioning. Supply a fresh writable copy or
+overlay of the disk for each machine, and pass an Ignition JSON file with
+an SSH key for `core`. If your existing Butane config includes a unit that
+rebases Fedora CoreOS to Zidenice, remove that unit from the config for these
+disk images.
+
+For QEMU or KVM, attach the disk and pass the config through `fw_cfg`. The
+following example uses libvirt and a QCOW2 overlay on an amd64 host.
+
+```sh
+qemu-img create -f qcow2 -F qcow2 \
+  -b "$PWD/output/qcow2/disk.qcow2" zidenice-vm.qcow2
+virt-install --name zidenice --memory 4096 --vcpus 4 --boot uefi \
+  --osinfo detect=on,require=off --import \
+  --disk "$PWD/zidenice-vm.qcow2,format=qcow2" \
+  --qemu-commandline="-fw_cfg name=opt/com.coreos/config,file=$PWD/config.ign"
+```
+
+For RAW, use `-F raw` and `output/image/disk.raw` as the base for the overlay.
+After SSH login, run `sudo bootc status` to see which image booted and which
+repository it tracks.
+
+For bare metal, build a RAW image with `IGNITION_PLATFORM=metal just build-raw`.
+From a Linux environment with [CoreOS Installer](https://coreos.github.io/coreos-installer/cmd/install/),
+write the RAW image and embed your config in the same step. The command
+overwrites the selected disk. Replace `/dev/disk/by-id/TARGET` with its exact
+device path. Use `--insecure` for a locally built RAW image you already trust
+because it has no Fedora CoreOS detached signature.
+
+```sh
+sudo coreos-installer install --insecure \
+  --image-file output/image/disk.raw --ignition-file config.ign \
+  /dev/disk/by-id/TARGET
+```
+
+Reboot from the target disk to provision Zidenice.
+
+### Build disk images in GitHub Actions
 
 The [Build disk images](.github/workflows/build-disk.yml) workflow runs
 independently of container releases and builds on amd64. On manual dispatch,
