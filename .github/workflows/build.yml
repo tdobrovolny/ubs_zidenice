@@ -17,6 +17,9 @@ on:
       - 'scripts/build-disk.sh'
   workflow_dispatch:
     inputs:
+      arm64_boot_digest:
+        description: Test a signed GHCR candidate by digest on ARM64 without publishing
+        type: string
       publish_graviton_test:
         description: Publish Graviton test tags instead of release tags
         type: boolean
@@ -30,12 +33,13 @@ on:
           - minimal
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref || github.run_id }}
+  group: ${{ github.workflow }}-${{ inputs.arm64_boot_digest && github.run_id || github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name != 'schedule' }}
 
 jobs:
   image:
     name: Image (${{ matrix.tag }})
+    if: github.event_name != 'workflow_dispatch' || inputs.arm64_boot_digest == ''
     strategy:
       fail-fast: false
       matrix:
@@ -49,6 +53,59 @@ jobs:
       publish_graviton_test: ${{ inputs.publish_graviton_test || false }}
     secrets:
       SIGNING_SECRET: ${{ secrets.SIGNING_SECRET }}
+
+  arm64_boot_diagnostic:
+    name: Diagnose ARM64 boot by digest
+    if: github.event_name == 'workflow_dispatch' && inputs.arm64_boot_digest != ''
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+        with:
+          persist-credentials: false
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v2.6.1
+
+      - name: Verify and boot the signed candidate
+        shell: bash
+        env:
+          DIGEST: ${{ inputs.arm64_boot_digest }}
+          REPOSITORY: ${{ github.repository }}
+          SMOKE_INSTALL_DEPS: '1'
+          SMOKE_BOOT_ONLY: '1'
+          SMOKE_BOOT_TIMEOUT: '900'
+          SMOKE_BOOT_METRICS: ${{ runner.temp }}/boot-metrics.csv
+          SMOKE_SERIAL_LOG: ${{ runner.temp }}/serial.log
+        run: |
+          if [[ ! $DIGEST =~ ^sha256:[a-f0-9]{64}$ ]]; then
+            echo 'Expected a sha256 digest with 64 lowercase hexadecimal digits.' >&2
+            exit 2
+          fi
+          repository="ghcr.io/${REPOSITORY,,}"
+          image="$repository@$DIGEST"
+          printf 'Testing %s\n' "$image"
+          cosign verify --key cosign.pub "$image" > /dev/null
+          sudo bash scripts/configure-image-trust.sh /etc/containers "$repository"
+          sudo podman pull "$image"
+          bash scripts/smoke-bootc.sh "$image" arm64
+
+      - name: Upload boot measurements and serial console
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: arm64-boot-diagnostics-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/boot-metrics.csv
+            ${{ runner.temp }}/serial.log
+          if-no-files-found: ignore
+          retention-days: 7
 
   pr_result:
     name: Container builds and boot tests

@@ -337,9 +337,26 @@ the log distinguishes a running VM from a QEMU process that exited.
 The last 150 lines of the serial console appear in the job log. PR and
 signed candidate jobs also retain the full console as a
 `serial-<variant>-<arch>-<attempt>` artifact for seven days when available.
-For local failures, set `SMOKE_SERIAL_LOG="$PWD/serial.log"` before running
-either script (export it or prefix the command). Use a new path for each
+To save the full console locally, set `SMOKE_SERIAL_LOG="$PWD/serial.log"`
+before running either script. Use a new path for each
 test to avoid overwriting an earlier log.
+
+To diagnose a slow ARM64 boot, dispatch the container workflow with an exact
+signed candidate digest from this repository:
+
+```sh
+gh workflow run build.yml --ref main -f arm64_boot_digest=sha256:DIGEST
+```
+
+Replace `DIGEST` with the 64 hexadecimal digits of the signed candidate.
+This run installs the candidate, allows up to 900 seconds for SSH and
+checks the booted reference. It skips container builds and publication.
+The `arm64-boot-diagnostics-<attempt>` artifact contains the serial console
+and cumulative QEMU CPU time, runner CPU and steal time, and runner CPU
+pressure sampled about every ten seconds when those counters are available.
+Use differences between consecutive samples to compare time spent on CPU
+with wall-clock time. On success the job also prints the guest journal
+for `systemd-nsresourced` and `systemd-sysusers`.
 
 Run the same fresh-install test locally from the repository root. It needs
 QEMU with UEFI firmware, `jq`, Python 3, OpenSSH, and root access for Podman,

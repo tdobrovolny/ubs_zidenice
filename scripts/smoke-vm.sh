@@ -76,19 +76,48 @@ smoke_ssh() {
     timeout --kill-after=5s "${SMOKE_COMMAND_TIMEOUT:-15m}" ssh "${ssh_args[@]}" "$@"
 }
 
+smoke_boot_sample() {
+    local elapsed=$1 cpu_ticks host_user host_nice host_system host_idle host_iowait host_irq host_softirq host_steal
+    local pressure=unavailable
+    cpu_ticks=$(awk '{ sub(/^.*\) /, ""); print $12 + $13 }' "/proc/$vm_pid/stat" 2>/dev/null) || return 0
+    read -r _ host_user host_nice host_system host_idle host_iowait host_irq host_softirq host_steal _ < /proc/stat
+    if [[ -r /proc/pressure/cpu ]]; then
+        pressure=$(awk '/^some / {print $5; exit}' /proc/pressure/cpu)
+        pressure=${pressure#total=}
+    fi
+    printf '%s,%s,%s,%s,%s\n' "$elapsed" "$cpu_ticks" \
+        "$((host_user + host_nice + host_system + host_idle + host_iowait + host_irq + host_softirq + host_steal))" \
+        "$host_steal" "$pressure" >> "$SMOKE_BOOT_METRICS"
+}
+
 smoke_wait_boot() {
     local previous=${1:-} current timeout=${SMOKE_BOOT_TIMEOUT:-480}
-    local start=$SECONDS
+    local start=$SECONDS next_sample=0 elapsed
     local deadline=$((start + timeout))
+    if [[ -n ${SMOKE_BOOT_METRICS:-} ]]; then
+        printf '# clock_ticks_per_second=%s\nelapsed_seconds,qemu_cpu_ticks,host_cpu_ticks,host_steal_ticks,host_cpu_pressure_some_usec\n' \
+            "$(getconf CLK_TCK)" >> "$SMOKE_BOOT_METRICS"
+    fi
     while kill -0 "$vm_pid" 2>/dev/null && (( SECONDS < deadline )); do
+        elapsed=$((SECONDS - start))
+        if [[ -n ${SMOKE_BOOT_METRICS:-} ]] && (( elapsed >= next_sample )); then
+            smoke_boot_sample "$elapsed"
+            next_sample=$((elapsed + 10))
+        fi
         if current=$(timeout 8s ssh "${ssh_args[@]}" cat /proc/sys/kernel/random/boot_id 2>/dev/null) &&
             [[ -n "$current" && "$current" != "$previous" ]]; then
+            if [[ -n ${SMOKE_BOOT_METRICS:-} ]]; then
+                smoke_boot_sample "$((SECONDS - start))"
+            fi
             boot_id=$current
             printf 'VM booted with ID %s after %ss\n' "$boot_id" "$((SECONDS - start))"
             return
         fi
         sleep 2
     done
+    if [[ -n ${SMOKE_BOOT_METRICS:-} ]]; then
+        smoke_boot_sample "$((SECONDS - start))"
+    fi
     if kill -0 "$vm_pid" 2>/dev/null; then
         printf 'SSH boot check timed out after %ss (limit %ss). QEMU is still running.\n' \
             "$((SECONDS - start))" "$timeout" >&2
@@ -154,6 +183,8 @@ smoke_vm_diagnostics() {
             cp -- "$workdir/serial.log" "$SMOKE_SERIAL_LOG" ||
                 printf 'Could not save serial console to %s\n' "$SMOKE_SERIAL_LOG" >&2
         fi
-        tail -n 150 "$workdir/serial.log" >&2
+        if (( ${1:-1} != 0 )); then
+            tail -n 150 "$workdir/serial.log" >&2
+        fi
     fi
 }

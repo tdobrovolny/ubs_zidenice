@@ -27,8 +27,8 @@ detach_disk() {
 cleanup() {
     local status=$?
     smoke_vm_stop
-    if (( status != 0 )); then
-        smoke_vm_diagnostics
+    if (( status != 0 )) || [[ -n ${SMOKE_SERIAL_LOG:-} ]]; then
+        smoke_vm_diagnostics "$status"
     fi
     detach_disk && rm -rf -- "$workdir"
 }
@@ -88,6 +88,14 @@ detach_disk
 
 smoke_vm_start "$disk" raw root
 smoke_wait_boot
+if [[ ${SMOKE_BOOT_ONLY:-0} == 1 ]]; then
+    smoke_ssh bootc status --json | jq -e --arg image "$image" --arg arch "$arch" '
+        .status.booted.image.image.image == $image and
+        .status.booted.image.architecture == $arch
+    '
+    smoke_ssh journalctl -b -u systemd-nsresourced.service -u systemd-sysusers.service --no-pager -o short-monotonic
+    exit 0
+fi
 smoke_ssh bootc status --json | jq -e '.status.booted.image.imageDigest | startswith("sha256:")'
 smoke_ssh "rpm -q --whatprovides --$packages_to_check"
 smoke_ssh "/usr/bin/python3 -c 'import cryptography, firewall, requests, selinux'"

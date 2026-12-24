@@ -10,6 +10,8 @@ and the links compare the corresponding source revisions.
 ### Added
 
 - Document notable changes and check the changelog format in pre-commit and CI.
+- Allow a standalone ARM64 boot check of a signed candidate digest with a
+  900-second SSH timeout, runner CPU measurements, and the full serial console.
 
 ## [20261224] - 2026-12-24
 
