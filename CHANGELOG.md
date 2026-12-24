@@ -11,6 +11,11 @@ and the links compare the corresponding source revisions.
 
 - Document notable changes and check the changelog format in pre-commit and CI.
 
+### Fixed
+
+- Give namespace resource initialization 180 seconds and start system user
+  setup after it, avoiding early-boot timeouts on slow ARM64 VMs.
+
 ## [20261224] - 2026-12-24
 
 ### Added

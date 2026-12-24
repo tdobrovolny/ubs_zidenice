@@ -30,8 +30,11 @@ systemctl --root=/ preset consul.service prometheus-node-exporter.service filebe
 # points into persistent /var, so provision the account and directory at boot.
 install -m 0644 "$build_dir/consul.sysusers.conf" /usr/lib/sysusers.d/zidenice-consul.conf
 install -m 0644 "$build_dir/consul.tmpfiles.conf" /usr/lib/tmpfiles.d/zidenice-consul.conf
-# Refresh once at boot and on staging or cancellation, including on upgraded hosts.
 units=/usr/lib/systemd/system
+# Let namespace BPF setup finish before sysusers queries its user database.
+install -Dm 0644 "$build_dir/systemd-nsresourced-boot.conf" "$units/systemd-nsresourced.service.d/50-zidenice-boot.conf"
+install -Dm 0644 "$build_dir/systemd-sysusers-boot.conf" "$units/systemd-sysusers.service.d/50-zidenice-boot.conf"
+# Refresh once at boot and on staging or cancellation, including on upgraded hosts.
 install -m 0644 "$build_dir/zidenice-update-status.tmpfiles.conf" /usr/lib/tmpfiles.d/zidenice-update-status.conf
 install -m 0755 "$build_dir/zidenice-update-status.sh" /usr/libexec/zidenice-update-status
 for suffix in service path; do
