@@ -36,7 +36,7 @@ set_btrfs_default_subvolume() (
 
     loop_device=$(sudo losetup --find --show --partscan "$1")
     sudo udevadm settle
-    root_partition=$(lsblk --list --noheadings --paths --raw --output NAME,PARTLABEL "$loop_device" |
+    root_partition=$(lsblk --noheadings --paths --raw --output NAME,PARTLABEL "$loop_device" |
         awk '$2 == "root" { print $1 }')
     sudo mount -t btrfs -o subvolid=5 "$root_partition" "$mount_dir"
     sudo btrfs subvolume set-default "$mount_dir/root"
