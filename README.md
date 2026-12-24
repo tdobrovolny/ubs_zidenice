@@ -503,8 +503,9 @@ QCOW2 and RAW use [disk_config/disk.toml](disk_config/disk.toml) with the
 CoreOS partition layout and its labels for early boot. The root partition
 is at least 10 GiB and uses XFS by default. The boot partition uses ext4.
 To build with Btrfs, set `ROOT_FS=btrfs` and use a Zidenice container image
-that includes the Btrfs layout. The disk recipes write to the same output
-paths for either root filesystem.
+that includes the Btrfs layout. The build host needs Btrfs kernel support
+and `btrfs-progs`. Building Btrfs QCOW2 also needs `qemu-img`. The disk
+recipes write to the same output paths for either root filesystem.
 
 ```sh
 ROOT_FS=btrfs just build-qcow2

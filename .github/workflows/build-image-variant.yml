@@ -274,6 +274,7 @@ jobs:
           LOCAL_IMAGE: localhost/${{ env.IMAGE_NAME }}:${{ env.STAGING_PREFIX }}build-${{ github.run_id }}-${{ matrix.arch }}
           ROOT_FS: btrfs
         run: |
+          sudo apt-get install -y --no-install-recommends qemu-utils
           for format in qcow2 raw; do
             output=$(mktemp -d)
             bash scripts/build-disk.sh "$format" "$LOCAL_IMAGE" "$output"
