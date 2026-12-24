@@ -102,6 +102,7 @@ for unit in consul.service prometheus-node-exporter.service filebeat.service; do
     printf '%s: %s, %s\n' "$unit" "$enabled" "$active"
     [[ "$enabled" == disabled && "$active" == inactive ]]
 done
+smoke_updates
 smoke_guest docker runtime
 smoke_guest podman runtime
 smoke_guest docker firewall-init
