@@ -185,8 +185,8 @@ jobs:
             (needs.check_rpms_amd64.outputs.updates_available == 'true' ||
              needs.check_rpms_arm64.outputs.updates_available == 'true'))) }}
     runs-on: ${{ matrix.runner }}
-    # Allow for slow RPM mirrors and the pull request boot test in the same job.
-    timeout-minutes: 45
+    # The amd64 PR job also builds, boots and reboots two Btrfs disks under QEMU.
+    timeout-minutes: ${{ github.event_name == 'pull_request' && matrix.arch == 'amd64' && 60 || 45 }}
     strategy:
       fail-fast: false
       matrix:
@@ -268,12 +268,29 @@ jobs:
           podman save "$LOCAL_IMAGE" | sudo podman load
           bash scripts/smoke-bootc.sh "$LOCAL_IMAGE" "$ARCH"
 
+      - name: Verify first-boot Ignition on Btrfs disks
+        if: github.event_name == 'pull_request' && matrix.arch == 'amd64'
+        env:
+          LOCAL_IMAGE: localhost/${{ env.IMAGE_NAME }}:${{ env.STAGING_PREFIX }}build-${{ github.run_id }}-${{ matrix.arch }}
+          ROOT_FS: btrfs
+        run: |
+          sudo apt-get install -y --no-install-recommends qemu-utils
+          for format in qcow2 raw; do
+            output=$(mktemp -d)
+            bash scripts/build-disk.sh "$format" "$LOCAL_IMAGE" "$output"
+            SMOKE_SERIAL_LOG="${{ runner.temp }}/serial-btrfs-$format.log" \
+              bash scripts/smoke-disk-ignition.sh "$output/disk-$ROOT_FS.$format" "$format" amd64 "$LOCAL_IMAGE"
+            rm -rf -- "$output"
+          done
+
       - name: Upload failed VM serial console
         if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: serial-${{ inputs.tag }}-${{ matrix.arch }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/serial.log
+          path: |
+            ${{ runner.temp }}/serial.log
+            ${{ runner.temp }}/serial-btrfs-*.log
           if-no-files-found: ignore
           retention-days: 7
 

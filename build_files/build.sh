@@ -18,6 +18,7 @@ inventory_dir=$(mktemp -d)
 trap 'rm -rf -- "$inventory_dir"' EXIT
 
 build_dir=$(dirname -- "${BASH_SOURCE[0]}")
+install -Dm 0644 "$build_dir/btrfs-disk.yaml" /usr/lib/image-builder/bootc/variant.d/btrfs/disk.yaml
 mapfile -t rpm_packages < "$build_dir/packages.txt"
 install -m 0644 "$build_dir/management-agents.repo" /etc/yum.repos.d/zidenice-management-agents.repo
 install -m 0644 "$build_dir/05-zidenice-management-agents.preset" /usr/lib/systemd/system-preset/

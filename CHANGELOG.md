@@ -10,6 +10,11 @@ and the links compare the corresponding source revisions.
 ### Added
 
 - Document notable changes and check the changelog format in pre-commit and CI.
+- Boot Zidenice directly from QCOW2 and RAW disks and apply Ignition on the
+  first boot. Test provisioning and reboot for both variants in CI.
+- Select Btrfs for direct-boot disks with `ROOT_FS=btrfs`. XFS is the default.
+- Include the root filesystem in QCOW2 and RAW filenames so XFS and Btrfs
+  builds can coexist in the same output directory.
 
 ### Fixed
 

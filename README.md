@@ -200,6 +200,8 @@ and [uCore rebasing guide](https://projectucore.org/docs/rebasing/).
 
 ## Switch an existing bootc system
 
+For a fresh installation, see [Boot directly with Ignition](#boot-directly-with-ignition).
+
 After configuring trust and verifying the digest, set `image` on the target host
 to the printed `ghcr.io/tdobrovolny/ubs_zidenice@sha256:…` reference and stage it.
 
@@ -470,7 +472,8 @@ the unified Image Builder CLI pinned by digest. Anaconda ISO uses its
 and downloads the installer packages with OSBuild's curl source. Set
 `BIB_IMAGE` to override the ISO builder locally. QCOW2 and RAW default to the
 locally built image above. Use the published image to build an ISO that
-tracks updates from GHCR after installation.
+tracks updates from GHCR after installation. To build a local disk that tracks
+GHCR, pull the published tag into rootful Podman and pass it to the disk recipe.
 
 ```sh
 just build-qcow2
@@ -488,21 +491,89 @@ just build-iso ghcr.io/tdobrovolny/ubs_zidenice minimal
 
 | Format | `latest` output | `minimal` output |
 | --- | --- | --- |
-| QCOW2 | `output/qcow2/disk.qcow2` | `output/minimal/qcow2/disk.qcow2` |
-| RAW | `output/image/disk.raw` | `output/minimal/image/disk.raw` |
+| QCOW2 (XFS) | `output/qcow2/disk-xfs.qcow2` | `output/minimal/qcow2/disk-xfs.qcow2` |
+| QCOW2 (Btrfs) | `output/qcow2/disk-btrfs.qcow2` | `output/minimal/qcow2/disk-btrfs.qcow2` |
+| RAW (XFS) | `output/image/disk-xfs.raw` | `output/minimal/image/disk-xfs.raw` |
+| RAW (Btrfs) | `output/image/disk-btrfs.raw` | `output/minimal/image/disk-btrfs.raw` |
 | Anaconda ISO | `output/bootiso/install.iso` | `output/minimal/bootiso/install.iso` |
 
 The `rebuild-qcow2` and `rebuild-raw` recipes also accept the local image and
 tag and rebuild the selected container first. Build the ISO from GHCR when
-installing hosts that should use the registry for updates. To run the local
-Minimal QCOW2, use `just run-vm-qcow2 localhost/ubs_zidenice minimal` or
-`just spawn-vm 0 qcow2 6G localhost/ubs_zidenice minimal`.
+installing hosts that should use the registry for updates.
 
-QCOW2 and RAW use [disk_config/disk.toml](disk_config/disk.toml) with a Btrfs
-root subvolume on a partition of at least 10 GiB. CI checks the actual Btrfs
-filesystem size of both formats and verifies QCOW2 integrity.
+QCOW2 and RAW use [disk_config/disk.toml](disk_config/disk.toml) with the
+CoreOS partition layout and its labels for early boot. The root partition
+is at least 10 GiB and uses XFS by default. The boot partition uses ext4.
+To build with Btrfs, set `ROOT_FS=btrfs` and use a Zidenice container image
+that includes the Btrfs layout. The build host needs Btrfs kernel support
+and `btrfs-progs`. Building Btrfs QCOW2 also needs `qemu-img`. The disk
+recipes include the filesystem in the filename so both builds can share
+the output directory. Set the same `ROOT_FS` when using a VM recipe.
+
+```sh
+ROOT_FS=btrfs just build-qcow2
+ROOT_FS=btrfs just build-raw localhost/ubs_zidenice minimal
+```
+
+To build both filesystems in both disk formats for the default tag, run
+
+```sh
+for fs in xfs btrfs; do
+  ROOT_FS=$fs just build-qcow2
+  ROOT_FS=$fs just build-raw
+done
+```
+
+CI checks QCOW2 integrity and boots both disk formats with XFS and Btrfs to
+verify provisioning and the following reboot. The Btrfs tests use the
+container built from the pull request for both Zidenice variants.
+
 [disk_config/iso.toml](disk_config/iso.toml) configures an interactive
 Anaconda installer. The ISO embeds the bootc image passed to the builder.
+
+### Boot directly with Ignition
+
+QCOW2 and RAW boot straight into the selected Zidenice variant. On the first
+boot, GRUB enables Ignition using a marker in the boot partition. CoreOS
+removes the marker after provisioning. Supply a fresh writable copy or
+overlay of the disk for each machine, and pass an Ignition JSON file with
+an SSH key for `core`. If your existing Butane config includes a unit that
+rebases Fedora CoreOS to Zidenice, remove that unit from the config for these
+disk images.
+
+For QEMU or KVM, attach the disk and pass the config through `fw_cfg`. The
+following example uses libvirt and a QCOW2 overlay on an amd64 host.
+
+```sh
+qemu-img create -f qcow2 -F qcow2 \
+  -b "$PWD/output/qcow2/disk-xfs.qcow2" zidenice-vm.qcow2
+virt-install --name zidenice --memory 4096 --vcpus 4 --boot uefi \
+  --osinfo detect=on,require=off --import \
+  --disk "$PWD/zidenice-vm.qcow2,format=qcow2" \
+  --qemu-commandline="-fw_cfg name=opt/com.coreos/config,file=$PWD/config.ign"
+```
+
+Use the corresponding `disk-btrfs.qcow2` for Btrfs. For RAW, use `-F raw`
+and the corresponding disk in `output/image` as the base for the overlay.
+After SSH login, run `sudo bootc status` to see which image booted and which
+repository it tracks.
+
+For bare metal, build a RAW image with `IGNITION_PLATFORM=metal just build-raw`.
+From a Linux environment with [CoreOS Installer](https://coreos.github.io/coreos-installer/cmd/install/),
+write the RAW image and embed your config in the same step. The command
+overwrites the selected disk. Replace `/dev/disk/by-id/TARGET` with its exact
+device path. Use `--insecure` for a locally built RAW image you already trust
+because it has no Fedora CoreOS detached signature.
+
+```sh
+sudo coreos-installer install --insecure \
+  --image-file output/image/disk-xfs.raw --ignition-file config.ign \
+  /dev/disk/by-id/TARGET
+```
+
+Reboot from the target disk to provision Zidenice.
+
+### Build disk images in GitHub Actions
 
 The [Build disk images](.github/workflows/build-disk.yml) workflow runs
 independently of container releases and builds on amd64. On manual dispatch,
@@ -519,8 +590,8 @@ gh workflow run build-disk.yml --ref main -f variant=minimal -f digest=sha256:DI
 ```
 
 Replace `DIGEST` with the 64 hexadecimal digits from the release summary.
-Manual runs upload `zidenice-qcow2` and `zidenice-anaconda-iso` as separate
-GitHub Actions artifacts by default. Minimal runs use `zidenice-minimal-qcow2`
+Manual runs upload `zidenice-qcow2-xfs` and `zidenice-anaconda-iso` as separate
+GitHub Actions artifacts by default. Minimal runs use `zidenice-minimal-qcow2-xfs`
 and `zidenice-minimal-anaconda-iso`. With S3 enabled and the `S3_*` secrets
 configured, manual runs upload the outputs to the configured bucket. Minimal
 outputs go under the `minimal/` prefix.
